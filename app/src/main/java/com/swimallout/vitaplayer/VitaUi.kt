@@ -274,6 +274,12 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             exiting = false
         }
     }
+    // 戻るボタン長押し: 途中の画面の履歴を捨ててメニューまで一気に戻る
+    fun goHome() {
+        if (stack.size <= 1 || exiting) return
+        while (stack.size > 2) stack.removeAt(stack.size - 2)
+        pop()
+    }
     BackHandler(enabled = stack.size > 1 && !exiting) { pop() }
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
@@ -537,16 +543,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 fun finish(axis: Int, tx: Float, ty: Float, vel: Float) {
                     val skipAxis = if (portrait) 1 else 2
                     if (axis == skipAxis) {
-                        val v = slideVal
-                        // 勢いよく払ったときは、速さに応じてたくさん送る
-                        val fast = abs(vel) > 900f
-                        var dir = if (fast) (if (vel > 0f) 1 else -1) else if (v > 0.3f) 1 else if (v < -0.3f) -1 else 0
-                        var k = if (fast) (abs(vel) * UiSettings.fling / 900f).toInt().coerceIn(1, 40) else 1
-                        val avail = if (dir > 0) state.afterCount else if (dir < 0) state.beforeCount else 0
-                        k = minOf(k, avail)
-                        if (dir != 0 && k > 0) {
-                            settle(dir * k.toFloat(), minOf(1300, 220 + k * 55)) {
-                                pc.skipBy(dir * k)
+                        // ゆっくり動かしても何曲分でも進める。離した位置+勢いで、止まる曲を決める
+                        val raw = slideVal + vel * UiSettings.fling / 900f
+                        val target = raw.roundToInt().coerceIn(-state.beforeCount, state.afterCount)
+                        if (target != 0) {
+                            val dist = abs(target - slideVal)
+                            settle(target.toFloat(), minOf(1300, (200 + dist * 55).toInt())) {
+                                pc.skipBy(target)
                                 scope.launch {
                                     delay(1500)
                                     if (state.curV == anchor && slideVal != 0f) settle(0f)
@@ -603,8 +606,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 tx += drag.x
                                 ty += drag.y
                                 if (axis == 0 && (abs(tx) > slop || abs(ty) > slop)) axis = if (abs(tx) > abs(ty)) 1 else 2
-                                if (portrait && axis == 1) slideVal = (-tx / stepPx).coerceIn(-1.2f, 1.2f)
-                                if (!portrait && axis == 2) slideVal = (-ty / stepPx).coerceIn(-1.2f, 1.2f)
+                                if (portrait && axis == 1) slideVal = (-tx / stepPx).coerceIn(-state.beforeCount.toFloat(), state.afterCount.toFloat())
+                                if (!portrait && axis == 2) slideVal = (-ty / stepPx).coerceIn(-state.beforeCount.toFloat(), state.afterCount.toFloat())
                                 if (axis != 0) change.consume()
                             }
                         }
@@ -617,6 +620,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
                 onClick = { pop() },
+                onLongClick = { goHome() },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
         } else {
@@ -935,7 +939,7 @@ val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /** Convx と同じ Kyant0 backdrop によるリキッドグラスのボタン。背面を実際にぼかし・屈折させる。 */
 @Composable
-private fun Modifier.liquidButton(backdrop: Backdrop, corner: Dp, enabled: Boolean, onClick: () -> Unit): Modifier {
+private fun Modifier.liquidButton(backdrop: Backdrop, corner: Dp, enabled: Boolean, onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val lit by rememberHold(src)
     val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 40 else 320), label = "liquid")
@@ -975,13 +979,13 @@ private fun Modifier.liquidButton(backdrop: Backdrop, corner: Dp, enabled: Boole
                 if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.38f * a))
             },
         )
-        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+        .combinedClickable(interactionSource = src, indication = null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
 }
 
 @Composable
-private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val bd = LocalBackdrop.current
-    if (bd != null) return liquidButton(bd, corner, enabled, onClick)
+    if (bd != null) return liquidButton(bd, corner, enabled, onLongClick, onClick)
     return classicDropButton(corner, enabled, onClick)
 }
 
@@ -1241,12 +1245,12 @@ private fun VitaRow(
 }
 
 @Composable
-private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BackButton(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     Box(
         modifier
             .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
-            .dropButton(46.dp, true, onClick),
+            .dropButton(46.dp, true, onLongClick, onClick),
     ) {
         Canvas(Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(34.dp)) {
             val w = size.width
@@ -1440,7 +1444,7 @@ private fun GlossButton(
         modifier
             .height(54.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f } // 押せないときは暗くする
-            .dropButton(18.dp, enabled, onClick),
+            .dropButton(18.dp, enabled, null, onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -1875,7 +1879,7 @@ private fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier
             .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
-            .dropButton(46.dp, true, onClick),
+            .dropButton(46.dp, true, null, onClick),
     ) {
         Icon(
             Icons.Filled.Settings, null, tint = Color.White,
