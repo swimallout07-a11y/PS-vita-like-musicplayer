@@ -36,7 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.drawOutline
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -521,12 +521,15 @@ private fun Modifier.vitaPress(shape: Shape, strength: Float = 0.5f, onClick: ()
         .drawWithContent {
             drawContent()
             if (a > 0.01f) {
-                drawOutline(
-                    shape.createOutline(size, layoutDirection, this),
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = strength * a), Color.White.copy(alpha = strength * 0.5f * a))
-                    ),
-                )
+                val o = shape.createOutline(size, layoutDirection, this)
+                if (o is Outline.Rounded) {
+                    drawPath(
+                        Path().apply { addRoundRect(o.roundRect) },
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = strength * a), Color.White.copy(alpha = strength * 0.5f * a))
+                        ),
+                    )
+                }
             }
         }
 }
