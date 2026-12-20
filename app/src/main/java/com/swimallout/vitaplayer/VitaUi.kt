@@ -521,7 +521,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
-                            .zIndex(-ap)
+                            .zIndex(10f - ap)
                             .offset {
                                 IntOffset(
                                     (cx + dx - sidePx / 2f).roundToInt(),
