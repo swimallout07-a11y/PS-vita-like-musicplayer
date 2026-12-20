@@ -705,7 +705,7 @@ private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
             .glassCircle()
-            .vitaPress(CircleShape, 0.5f, onClick),
+            .vitaPress(CircleShape, 0.5f, onClick = onClick),
     ) {
         Canvas(Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(34.dp)) {
             val w = size.width
@@ -907,7 +907,7 @@ private fun GlossButton(
 private fun ExtraButton(icon: ImageVector, labelRes: Int, active: Boolean, onClick: () -> Unit) {
     val tint = if (active) Lime else Color.White
     Column(
-        Modifier.vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        Modifier.vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
