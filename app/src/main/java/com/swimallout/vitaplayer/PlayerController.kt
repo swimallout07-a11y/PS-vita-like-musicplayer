@@ -43,6 +43,8 @@ class PlayerController(context: Context) {
         val durationMs: Long = 0L,
         val hasNext: Boolean = false,
         val hasPrevious: Boolean = false,
+        val prevMediaId: Long? = null,
+        val nextMediaId: Long? = null,
     )
 
     private val appContext = context.applicationContext
@@ -86,6 +88,10 @@ class PlayerController(context: Context) {
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
             hasNext = c.hasNextMediaItem(),
             hasPrevious = c.hasPreviousMediaItem(),
+            prevMediaId = c.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }
+                ?.let { c.getMediaItemAt(it).mediaId.toLongOrNull() },
+            nextMediaId = c.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }
+                ?.let { c.getMediaItemAt(it).mediaId.toLongOrNull() },
         )
     }
 
@@ -116,6 +122,11 @@ class PlayerController(context: Context) {
     fun next() = withController { it.seekToNext() }
 
     fun previous() = withController { it.seekToPrevious() }
+
+    /** ジャケットのスワイプ用: 常に前/次の曲へ移る (曲の頭に戻らない)。 */
+    fun nextItem() = withController { it.seekToNextMediaItem() }
+
+    fun previousItem() = withController { it.seekToPreviousMediaItem() }
 
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
 

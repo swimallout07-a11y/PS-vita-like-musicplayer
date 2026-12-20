@@ -34,6 +34,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.animate
+import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -232,8 +234,37 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
     BackHandler(enabled = stack.size > 1 && !exiting) { pop() }
+    LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
+
+    // ジャケットのスワイプ状態。slideVal が +1 なら「次の曲」が正面、-1 なら「前の曲」が正面
+    var slideVal by remember { mutableFloatStateOf(0f) }
+    var commitFrom by remember { mutableStateOf<Long?>(null) }
+    var commitDir by remember { mutableIntStateOf(0) }
+    var flipped by remember { mutableStateOf(false) }
+    val t = slideVal - (if (commitFrom != null && state.mediaId != commitFrom) commitDir else 0)
+    val prevSong = state.prevMediaId?.let { library?.byId?.get(it) }
+    val nextSong = state.nextMediaId?.let { library?.byId?.get(it) }
+    // いま正面に出ている曲 (スワイプ中はリアルタイムに切り替わる)
+    val frontSong = when {
+        t > 0.5f && nextSong != null -> nextSong
+        t < -0.5f && prevSong != null -> prevSong
+        else -> current
+    }
+    LaunchedEffect(state.mediaId) {
+        if (commitFrom != null && state.mediaId != commitFrom) {
+            slideVal = 0f
+            commitFrom = null
+            commitDir = 0
+        }
+        flipped = false
+    }
+    val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
+    val fileInfo by produceState<List<Pair<String, String>>?>(null, current?.id, flipped) {
+        value = null
+        if (flipped && current != null) value = withContext(Dispatchers.IO) { FileInfoLoader.load(ctx, current) }
+    }
     val songsLabel = stringResource(R.string.songs)
     val albumsLabel = stringResource(R.string.albums)
 
@@ -287,7 +318,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     }
                                 }
                                 Screen.Player -> PlayerScreen(
-                                    pc, state, current, progress,
+                                    pc, state, current, frontSong, progress,
                                     onEqualizer = { push(Screen.Equalizer) },
                                     onArtSlot = { playerRect = it },
                                 )
@@ -299,7 +330,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
 
-        // ジャケットは1つだけ。一覧では右下の小さな姿、再生画面では大きな姿に、途切れず移動する
+        // ジャケットは1つだけ。一覧では右下の小さな姿、再生画面では大きな姿に、途切れず移動する。
+        // 再生画面では前後の曲のジャケットが左右に並び (カバーフロー)、最小化すると再生中の裏にまとまる。
         val density = LocalDensity.current
         val navB = WindowInsets.navigationBars.getBottom(density)
         if (current != null && granted && rootSize != IntSize.Zero) {
@@ -314,16 +346,121 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 label = "art",
             )
             val pr = playerRect ?: Rect(thumbX, thumbY, thumbX + thumbW, thumbY + thumbH)
+            val portrait = rootSize.height > rootSize.width
+            val spread = if (portrait) p else 0f
             val w = lerp(thumbW, pr.width, p)
-            ArtWithReflection(
-                current,
-                side = with(density) { w.toDp() },
-                px = 480,
-                tilt = lerp(14f, 12f, p),
-                modifier = Modifier
-                    .offset { IntOffset(lerp(thumbX, pr.left, p).roundToInt(), lerp(thumbY, pr.top, p).roundToInt()) }
-                    .then(if (screen != Screen.Player) Modifier.clickable { push(Screen.Player) } else Modifier),
-            )
+            val cx = lerp(thumbX + thumbW / 2f, pr.center.x, p)
+            val top = lerp(thumbY, pr.top, p)
+
+            val covers = buildList {
+                prevSong?.let { add(it to -1) }
+                nextSong?.let { add(it to 1) }
+                add(current to 0)
+            }.sortedByDescending { abs(it.second - t) }
+            for ((sg, k) in covers) {
+                key(k) {
+                    val pos = k - t
+                    val sc = lerp(1f, 0.78f, abs(pos).coerceAtMost(1f))
+                    val sidePx = w * sc
+                    val dx = pos * w * 0.55f * spread
+                    val tilt = lerp(14f, 12f, p) + (-pos).coerceIn(-1.3f, 1.3f) * 55f * spread
+                    val center = k == 0
+                    ArtWithReflection(
+                        sg,
+                        side = with(density) { sidePx.toDp() },
+                        px = 480,
+                        tilt = tilt,
+                        flip = if (center) flipP else 0f,
+                        back = if (center) ({ FileInfoPanel(fileInfo) }) else null,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (cx + dx - sidePx / 2f).roundToInt(),
+                                    (top + (w - sidePx) / 2f).roundToInt(),
+                                )
+                            }
+                            .graphicsLayer { alpha = if (center) 1f else spread }
+                            .then(
+                                if (center && screen != Screen.Player) Modifier.clickable { push(Screen.Player) }
+                                else Modifier
+                            ),
+                    )
+                }
+            }
+
+            // ジャケットの上でのスワイプ: 左右=曲送り / 下=最小化 / 上=裏返してファイル情報
+            if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f) {
+                val stepPx by rememberUpdatedState(pr.width * 0.55f)
+                val slopThreshold = with(density) { 72.dp.toPx() }
+                fun settle(to: Float, then: () -> Unit = {}) {
+                    scope.launch {
+                        animate(slideVal, to, animationSpec = tween(200, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
+                        then()
+                    }
+                }
+                fun finish(axis: Int, ty: Float) {
+                    when (axis) {
+                        1 -> {
+                            val v = slideVal
+                            val dir = if (v > 0.3f && state.hasNext) 1 else if (v < -0.3f && state.hasPrevious) -1 else 0
+                            if (dir != 0) {
+                                commitFrom = state.mediaId
+                                commitDir = dir
+                                settle(dir.toFloat()) {
+                                    if (dir > 0) pc.nextItem() else pc.previousItem()
+                                    scope.launch {
+                                        delay(1500)
+                                        if (commitFrom != null) {
+                                            commitFrom = null
+                                            commitDir = 0
+                                            settle(0f)
+                                        }
+                                    }
+                                }
+                            } else {
+                                settle(0f)
+                            }
+                        }
+                        2 -> {
+                            if (ty > slopThreshold) {
+                                if (flipped) flipped = false else pop()
+                            } else if (ty < -slopThreshold) {
+                                flipped = true
+                            }
+                        }
+                    }
+                }
+                Box(
+                    Modifier
+                        .offset { IntOffset(if (portrait) 0 else pr.left.roundToInt(), pr.top.roundToInt()) }
+                        .size(
+                            width = with(density) { (if (portrait) rootSize.width.toFloat() else pr.width).toDp() },
+                            height = with(density) { pr.height.toDp() },
+                        )
+                        .pointerInput(Unit) { detectTapGestures { flipped = !flipped } }
+                        .pointerInput(Unit) {
+                            var tx = 0f
+                            var ty = 0f
+                            var axis = 0
+                            val slop = viewConfiguration.touchSlop
+                            detectDragGestures(
+                                onDragStart = {
+                                    tx = 0f
+                                    ty = 0f
+                                    axis = 0
+                                },
+                                onDragEnd = { finish(axis, ty) },
+                                onDragCancel = { finish(axis, ty) },
+                            ) { change, drag ->
+                                tx += drag.x
+                                ty += drag.y
+                                if (axis == 0 && (abs(tx) > slop || abs(ty) > slop)) axis = if (abs(tx) > abs(ty)) 1 else 2
+                                if (axis == 1) slideVal = (-tx / stepPx).coerceIn(-1.2f, 1.2f)
+                                if (axis != 0) change.consume()
+                            }
+                        }
+                )
+            }
         }
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
@@ -561,6 +698,120 @@ fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/** ジャケットの裏面: ファイルの情報。 */
+@Composable
+private fun FileInfoPanel(info: List<Pair<String, String>>?) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xF22A1066), Color(0xF25A22A8))))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        if (info == null) {
+            Text(stringResource(R.string.scanning), color = Color.White, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
+                for ((label, value) in info) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 1)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            value, color = Color.White, fontSize = 12.sp, maxLines = 1, textAlign = TextAlign.End,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 水滴のようなボタン。半透明の水の塊に、上のハイライト・下の光の溜まり・小さな光点が乗る。
+ * 押すと水滴全体の光が強くなる。
+ */
+@Composable
+private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (pressed) lit = true else {
+            delay(140)
+            lit = false
+        }
+    }
+    val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 30 else 300), label = "drop")
+    return this
+        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+        .drawWithContent {
+            val dp = 1.dp.toPx()
+            val w = size.width
+            val h = size.height
+            val r = minOf(corner.toPx(), minOf(w, h) / 2f)
+            val cr = CornerRadius(r, r)
+            // 落ちる影
+            for (i in 1..4) {
+                drawRoundRect(
+                    Color(0xFF2A0A55).copy(alpha = 0.09f),
+                    topLeft = Offset(-i * 0.8f * dp, 3f * dp - i * 0.6f * dp),
+                    size = Size(w + i * 1.6f * dp, h + i * 1.6f * dp),
+                    cornerRadius = CornerRadius(r + i * dp, r + i * dp),
+                )
+            }
+            // 水の本体 (半透明)
+            drawRoundRect(
+                Brush.verticalGradient(
+                    0f to Color(0xA6C28AF0),
+                    0.45f to Color(0x66822AC8),
+                    1f to Color(0xA6F2AAF8),
+                ),
+                cornerRadius = cr,
+            )
+            if (a > 0.01f) drawRoundRect(Color.White.copy(alpha = 0.28f * a), cornerRadius = cr)
+            drawContent()
+            // 下に溜まる光 (屈折)
+            drawRoundRect(
+                Brush.verticalGradient(
+                    listOf(Color(0x00FFFFFF), Color(0x66FFFFFF)),
+                    startY = h * 0.60f,
+                    endY = h * 0.95f,
+                ),
+                topLeft = Offset(w * 0.10f, h * 0.60f),
+                size = Size(w * 0.80f, h * 0.33f),
+                cornerRadius = CornerRadius(r * 0.6f, r * 0.6f),
+            )
+            // 上面の大きなハイライト
+            drawRoundRect(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.78f + 0.22f * a), Color.White.copy(alpha = 0.08f + 0.24f * a)),
+                    startY = h * 0.06f,
+                    endY = h * 0.50f,
+                ),
+                topLeft = Offset(w * 0.06f, h * 0.07f),
+                size = Size(w * 0.88f, h * 0.43f),
+                cornerRadius = CornerRadius(r * 0.78f, r * 0.78f),
+            )
+            // 小さな光点
+            drawOval(
+                Color.White.copy(alpha = 0.95f),
+                topLeft = Offset(w * 0.11f, h * 0.13f),
+                size = Size(w * 0.07f, h * 0.11f),
+            )
+            // 押している間は水滴全体がふわっと光る
+            if (a > 0.01f) {
+                drawRoundRect(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.6f * a), Color.Transparent),
+                        center = Offset(w / 2f, h * 0.45f),
+                        radius = maxOf(w, h) * 0.6f,
+                    ),
+                    cornerRadius = cr,
+                )
+            }
+        }
+}
+
 /** 押している間、白いハイライトが全面に入る (離すとふわっと消える)。 */
 @Composable
 private fun Modifier.vitaPress(
@@ -607,6 +858,8 @@ private fun ArtWithReflection(
     tilt: Float = 12f,
     reflection: Float = 0.3f,
     modifier: Modifier = Modifier,
+    flip: Float = 0f,
+    back: (@Composable () -> Unit)? = null,
 ) {
     val bmp = rememberArt(song, px)
     Column(
@@ -615,12 +868,33 @@ private fun ArtWithReflection(
             cameraDistance = 14f * density
         }
     ) {
-        Art(song, px, Modifier.size(side))
+        if (flip <= 0.001f || back == null) {
+            Art(song, px, Modifier.size(side))
+        } else {
+            // クルっと回って裏面 (ファイル情報) を見せる
+            Box(
+                Modifier
+                    .size(side)
+                    .graphicsLayer {
+                        rotationX = flip * 180f
+                        cameraDistance = 16f * density
+                    }
+            ) {
+                if (flip < 0.5f) {
+                    Art(song, px, Modifier.fillMaxSize())
+                } else {
+                    Box(Modifier.fillMaxSize().graphicsLayer { rotationX = 180f }) { back() }
+                }
+            }
+        }
         Canvas(
             Modifier
                 .size(width = side, height = side * reflection)
                 .clipToBounds()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    alpha = (1f - flip * 2f).coerceIn(0f, 1f)
+                }
         ) {
             val s = size.width
             if (bmp != null) {
@@ -704,8 +978,7 @@ private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier
             .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
-            .glassCircle()
-            .vitaPress(CircleShape, 0.5f, onClick = onClick),
+            .dropButton(46.dp, true, onClick),
     ) {
         Canvas(Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(34.dp)) {
             val w = size.width
@@ -897,8 +1170,7 @@ private fun GlossButton(
         modifier
             .height(54.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f } // 押せないときは暗くする
-            .glass(13.dp)
-            .vitaPress(RoundedCornerShape(13.dp), 0.65f, enabled, onClick),
+            .dropButton(18.dp, enabled, onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -1006,6 +1278,7 @@ private fun PlayerScreen(
     pc: PlayerController,
     state: PlayerController.State,
     song: Song?,
+    infoSong: Song?,
     progress: State<Float>,
     onEqualizer: () -> Unit,
     onArtSlot: (Rect) -> Unit,
@@ -1025,24 +1298,25 @@ private fun PlayerScreen(
         return
     }
 
+    val face = infoSong ?: song
     val duration = maxOf(state.durationMs, song.durationMs).coerceAtLeast(1L)
     val shown = if (dragging) dragValue.toLong() else pos
 
     val info: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
-            Text(song.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(face.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                song.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                face.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, velocity = 40.dp),
             )
-            Text(song.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(face.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
     val seek: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (song.trackNo > 0) song.trackNo.toString() else "", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                Text(if (face.trackNo > 0) face.trackNo.toString() else "", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.weight(1f))
                 Text("${fmt(shown)} / ${fmt(duration)}", color = Color.White, fontSize = 15.sp)
             }
@@ -1091,7 +1365,7 @@ private fun PlayerScreen(
             // ジャケットの下端が戻るボタン (左下) に重ならないよう、下に 76dp の余白を残す
             maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
         } else {
-            minOf(maxWidth * 0.68f, maxHeight * 0.32f)
+            minOf(maxWidth * 0.58f, maxHeight * 0.30f)
         }
         // ジャケット本体は画面の外側 (VitaRoot) が描く。ここでは置き場所だけ確保して位置を伝える
         val slot = Modifier

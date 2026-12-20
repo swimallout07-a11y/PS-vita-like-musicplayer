@@ -3,6 +3,8 @@ package com.swimallout.vitaplayer
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.LruCache
@@ -143,5 +145,113 @@ object ArtLoader {
         }
         if (bmp != null) cache.put(key, bmp)
         bmp
+    }
+}
+
+
+/** ジャケットの裏に出す、ファイルの情報。 */
+object FileInfoLoader {
+    private fun codecName(mime: String?): String = when (mime) {
+        "audio/mpeg" -> "MP3"
+        "audio/mp4a-latm" -> "AAC"
+        "audio/flac" -> "FLAC"
+        "audio/raw" -> "PCM (WAV など)"
+        "audio/vorbis" -> "Vorbis"
+        "audio/opus" -> "Opus"
+        "audio/alac" -> "ALAC"
+        "audio/x-ms-wma", "audio/wma" -> "WMA"
+        "audio/amr-wb", "audio/3gpp" -> "AMR"
+        null -> "不明"
+        else -> mime.removePrefix("audio/")
+    }
+
+    fun load(context: Context, song: Song): List<Pair<String, String>> {
+        val rows = ArrayList<Pair<String, String>>()
+        var name: String? = null
+        var size = 0L
+        var storeMime: String? = null
+        var relPath: String? = null
+        try {
+            context.contentResolver.query(
+                song.uri,
+                arrayOf(
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.MIME_TYPE,
+                    MediaStore.Audio.Media.RELATIVE_PATH,
+                ),
+                null, null, null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0)
+                    size = c.getLong(1)
+                    storeMime = c.getString(2)
+                    relPath = c.getString(3)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        var trackMime: String? = null
+        var sampleRate = 0
+        var channels = 0
+        var bitrate = 0
+        var pcmBits = 0
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(context, song.uri, null)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                val m = f.getString(MediaFormat.KEY_MIME)
+                if (m != null && m.startsWith("audio/")) {
+                    trackMime = m
+                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    if (f.containsKey(MediaFormat.KEY_BIT_RATE)) bitrate = f.getInteger(MediaFormat.KEY_BIT_RATE)
+                    if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        pcmBits = when (f.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
+                            3 -> 8
+                            2 -> 16
+                            21 -> 24
+                            22 -> 32
+                            4 -> 32
+                            else -> 0
+                        }
+                    }
+                    break
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                ex.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        val ext = name?.substringAfterLast('.', "")?.uppercase(Locale.ROOT).orEmpty()
+        rows += "形式" to (ext.ifBlank { "不明" } + (storeMime?.let { "  ($it)" } ?: ""))
+        rows += "コーデック" to codecName(trackMime)
+        val sec = song.durationMs / 1000.0
+        val total = song.durationMs / 1000
+        rows += "長さ" to String.format(Locale.US, "%d:%02d  (%.1f 秒)", total / 60, total % 60, sec)
+        val kbps = when {
+            bitrate > 0 -> bitrate / 1000
+            size > 0 && sec > 0 -> (size * 8 / sec / 1000).toInt()
+            else -> 0
+        }
+        if (kbps > 0) rows += "ビットレート" to "$kbps kbps"
+        if (sampleRate > 0) rows += "サンプリング周波数" to String.format(Locale.US, "%.1f kHz", sampleRate / 1000f)
+        if (channels > 0) {
+            rows += "チャンネル" to when (channels) {
+                1 -> "モノラル"
+                2 -> "ステレオ"
+                else -> "$channels ch"
+            }
+        }
+        if (pcmBits > 0) rows += "ビット深度" to "$pcmBits bit"
+        if (size > 0) rows += "ファイルサイズ" to String.format(Locale.US, "%.2f MB", size / 1024.0 / 1024.0)
+        relPath?.takeIf { it.isNotBlank() }?.let { rows += "場所" to it.trimEnd('/') }
+        return rows
     }
 }
