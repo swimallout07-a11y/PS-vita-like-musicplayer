@@ -27,6 +27,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
@@ -255,6 +256,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     PlaylistStore.load(ctx)
     val state by pc.state.collectAsState()
     var dialogContent by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
+    var lastTouch by remember { mutableStateOf(Offset.Zero) }
     val stack = remember { mutableStateListOf<Screen>(Screen.Menu) }
     var forward by remember { mutableStateOf(true) }
     var pushDelay by remember { mutableIntStateOf(420) }
@@ -344,7 +346,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
     fun showMenu(opts: List<Pair<String, () -> Unit>>) {
-        dialogContent = { dismiss -> VitaMenu(opts, dismiss) }
+        val at = lastTouch
+        dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
     }
     fun addToPlaylist(songs: List<Song>) {
         if (songs.isEmpty()) return
@@ -392,7 +395,19 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
 
     val bgBackdrop = rememberLayerBackdrop()
     val fullBackdrop = rememberLayerBackdrop()
-    Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { rootSize = it }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        ev.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { lastTouch = it.position }
+                    }
+                }
+            }
+    ) {
       // ガラスのボタンが透かして見る「背景」。ボタン自身は含めない。
       Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
         Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(VitaBrush)) {
@@ -2226,9 +2241,9 @@ private fun ArtBackground(song: Song?, visible: Boolean) {
 }
 
 
-/** Vita のポップアップメニュー風: 右上に小さく出る、暗い半透明のメニュー。 */
+/** Vita のポップアップメニュー風: 押した場所を指す吹き出し。 */
 @Composable
-private fun VitaMenu(options: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, onDismiss: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shown = true }
@@ -2242,40 +2257,81 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, onDismiss: () -> U
             after?.invoke()
         }
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { close() } }
-    ) {
-        Column(
-            Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 14.dp, end = 14.dp)
-                .graphicsLayer {
-                    alpha = p
-                    scaleX = 0.82f + 0.18f * p
-                    scaleY = 0.82f + 0.18f * p
-                    transformOrigin = TransformOrigin(1f, 0f)
-                }
-                .widthIn(min = 150.dp, max = 260.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xEB14101C))
-                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(12.dp))
-                .pointerInput(Unit) { detectTapGestures { } }
-        ) {
-            options.forEachIndexed { i, (label, action) ->
-                if (i > 0) HorizontalDivider(color = Color(0x33FFFFFF))
-                val src = remember { MutableInteractionSource() }
-                val lit by rememberHold(src)
-                Box(
+    val dens = LocalDensity.current
+    val tail = with(dens) { 11.dp.toPx() }
+    val margin = with(dens) { 12.dp.toPx() }
+    val gap = with(dens) { 14.dp.toPx() }
+    val radius = with(dens) { 14.dp.toPx() }
+    val topLimit = WindowInsets.statusBars.getTop(dens) + margin
+    var tailX by remember { mutableFloatStateOf(0f) }
+    var tailDown by remember { mutableStateOf(true) } // true: 吹き出しが指の上にあり、しっぽが下向き
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        alpha = p
+                        scaleX = 0.8f + 0.2f * p
+                        scaleY = 0.8f + 0.2f * p
+                        transformOrigin = TransformOrigin((tailX / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f), if (tailDown) 1f else 0f)
+                    }
+                    .drawBehind {
+                        val top = if (tailDown) 0f else tail
+                        val bottom = if (tailDown) size.height - tail else size.height
+                        val body = Path().apply {
+                            addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, top, size.width, bottom, CornerRadius(radius, radius)))
+                        }
+                        val tri = Path().apply {
+                            val tx = tailX.coerceIn(radius + tail, size.width - radius - tail)
+                            if (tailDown) {
+                                moveTo(tx - tail, bottom - 1f); lineTo(tailX.coerceIn(radius, size.width - radius), size.height); lineTo(tx + tail, bottom - 1f)
+                            } else {
+                                moveTo(tx - tail, top + 1f); lineTo(tailX.coerceIn(radius, size.width - radius), 0f); lineTo(tx + tail, top + 1f)
+                            }
+                            close()
+                        }
+                        val both = Path.combine(androidx.compose.ui.graphics.PathOperation.Union, body, tri)
+                        drawPath(both, Color(0xF014101C))
+                        drawPath(both, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2.dp.toPx()))
+                    }
+                    .padding(top = if (tailDown) 0.dp else 11.dp, bottom = if (tailDown) 11.dp else 0.dp)
+                    .pointerInput(Unit) { detectTapGestures { } }
+            ) {
+                Column(
                     Modifier
-                        .fillMaxWidth()
-                        .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
-                        .clickable(interactionSource = src, indication = null) { close(action) }
-                        .padding(horizontal = 18.dp, vertical = 13.dp)
-                ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                        .widthIn(min = 150.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                ) {
+                    options.forEachIndexed { i, (label, action) ->
+                        if (i > 0) HorizontalDivider(color = Color(0x33FFFFFF))
+                        val src = remember { MutableInteractionSource() }
+                        val lit by rememberHold(src)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
+                                .clickable(interactionSource = src, indication = null) { close(action) }
+                                .padding(horizontal = 18.dp, vertical = 13.dp)
+                        ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
             }
-        }
+        },
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { close() } },
+    ) { measurables, c ->
+        val pl = measurables[0].measure(
+            androidx.compose.ui.unit.Constraints(maxWidth = (c.maxWidth - 2 * margin).toInt().coerceAtLeast(0), maxHeight = c.maxHeight)
+        )
+        val w = pl.width.toFloat()
+        val h = pl.height.toFloat()
+        val x = (anchor.x - w / 2f).coerceIn(margin, (c.maxWidth - w - margin).coerceAtLeast(margin))
+        val above = anchor.y - gap - h >= topLimit
+        val y = if (above) anchor.y - gap - h else (anchor.y + gap).coerceAtMost((c.maxHeight - h - margin).coerceAtLeast(0f))
+        tailDown = above
+        tailX = anchor.x - x
+        layout(c.maxWidth, c.maxHeight) { pl.place(x.toInt(), y.toInt()) }
     }
 }
