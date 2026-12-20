@@ -858,7 +858,9 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
                 blurRect(Color(0x55FFB8F0), w * 0.08f, h * 0.70f, w * 0.84f, h * 0.45f, r, 11f * dp)
                 blurRect(Color(0x338FD8FF), -w * 0.1f, h * 0.55f, w * 0.35f, h * 0.7f, r, 14f * dp)
                 if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.30f * a))
-                drawContent()
+            }
+            drawContent()
+            clipPath(shape) {
                 // 上面のなだらかな反射 (細い帯)
                 drawRoundRect(
                     Brush.verticalGradient(
