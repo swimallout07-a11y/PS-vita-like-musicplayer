@@ -836,41 +836,44 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
 @Composable
 private fun EqualizerDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val eq = remember { PlaybackService.ensureEqualizer() }
+    remember { EqState.load(ctx) }
+    val levels = remember { mutableStateListOf<Float>().apply { addAll(EqState.gains.toList()) } }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        onDismissRequest = {
+            EqState.save(ctx)
+            onDismiss()
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                EqState.save(ctx)
+                onDismiss()
+            }) { Text(stringResource(R.string.close)) }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                EqState.reset(ctx)
+                for (k in levels.indices) levels[k] = 0f
+            }) { Text(stringResource(R.string.reset)) }
+        },
         title = { Text(stringResource(R.string.equalizer)) },
         text = {
-            if (eq == null) {
-                Text(stringResource(R.string.eq_unavailable))
-            } else {
-                val range = eq.bandLevelRange
-                val min = range[0].toFloat()
-                val max = range[1].toFloat()
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (b in 0 until eq.numberOfBands.toInt()) {
-                        val band = b.toShort()
-                        var level by remember(b) { mutableFloatStateOf(eq.getBandLevel(band).toFloat()) }
-                        val hz = eq.getCenterFreq(band) / 1000
-                        val label = if (hz >= 1000) String.format(Locale.US, "%.1f kHz", hz / 1000f) else "$hz Hz"
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                EqState.freqs.forEachIndexed { b, f ->
+                    val label = if (f >= 1000) String.format(Locale.US, "%.1f kHz", f / 1000f) else "${f.toInt()} Hz"
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, fontSize = 13.sp)
-                        Slider(
-                            value = level,
-                            onValueChange = {
-                                level = it
-                                try {
-                                    eq.setBandLevel(band, it.toInt().toShort())
-                                } catch (e: Exception) {
-                                }
-                            },
-                            onValueChangeFinished = {
-                                ctx.getSharedPreferences(PlaybackService.EQ_PREFS, android.content.Context.MODE_PRIVATE)
-                                    .edit().putInt("band$b", level.toInt()).apply()
-                            },
-                            valueRange = min..max,
-                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(String.format(Locale.US, "%+.0f dB", levels[b]), fontSize = 13.sp)
                     }
+                    Slider(
+                        value = levels[b],
+                        onValueChange = {
+                            levels[b] = it
+                            EqState.set(b, it)
+                        },
+                        onValueChangeFinished = { EqState.save(ctx) },
+                        valueRange = -EqState.MAX_DB..EqState.MAX_DB,
+                    )
                 }
             }
         },
