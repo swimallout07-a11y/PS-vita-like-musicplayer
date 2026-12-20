@@ -39,6 +39,13 @@ import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.sin
+import kotlin.math.cos
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -348,7 +355,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
       // ガラスのボタンが透かして見る「背景」。ボタン自身は含めない。
       Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
-        Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(VitaBrush)) { Decor() }
+        Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(VitaBrush)) {
+          Decor()
+          // 再生画面だけ: ジャケットの色がゆっくり動く背景 (Apple Music 風)
+          ArtBackground(current, visible = screen == Screen.Player && !exiting)
+        }
         CompositionLocalProvider(LocalBackdrop provides bgBackdrop) {
         val lib = library
         // 下の画面は、奥へ約80°倒れたまま薄く残る。戻ると逆向きに回って起き上がる
@@ -2108,5 +2119,76 @@ private fun AddToPlaylistDialog(song: Song, onDismiss: () -> Unit) {
             }
         }
         ChoiceDialog("プレイリストに追加", opts, onDismiss)
+    }
+}
+
+
+// ---------------------------------------------------------------- 再生画面の動く背景
+
+private val DefaultPalette = listOf(
+    Color(0xFF4A1A8C), Color(0xFF7A2AA8), Color(0xFF5A2A9C), Color(0xFF8A3AB0), Color(0xFF3A1470),
+)
+
+/** ジャケットから 5 色を取り出す。暗めに落として、白い文字が読めるようにする。 */
+private fun artPalette(b: Bitmap): List<Color> {
+    val sm = Bitmap.createScaledBitmap(b, 3, 3, true)
+    val pts = listOf(0 to 0, 2 to 0, 0 to 2, 2 to 2, 1 to 1)
+    val hsv = FloatArray(3)
+    return pts.map { (x, y) ->
+        android.graphics.Color.colorToHSV(sm.getPixel(x, y), hsv)
+        hsv[1] = (hsv[1] * 1.2f + 0.05f).coerceIn(0f, 1f)
+        hsv[2] = (hsv[2] * 0.62f).coerceIn(0.16f, 0.60f)
+        Color(android.graphics.Color.HSVToColor(hsv))
+    }
+}
+
+@Composable
+private fun ArtBackground(song: Song?, visible: Boolean) {
+    val ctx = LocalContext.current
+    val a by animateFloatAsState(if (visible) 1f else 0f, tween(700), label = "artBgA")
+    val colors by produceState(DefaultPalette, song?.albumId) {
+        val sg = song ?: return@produceState
+        val bmp = ArtLoader.load(ctx, sg, 480) ?: return@produceState
+        value = withContext(Dispatchers.Default) { artPalette(bmp) }
+    }
+    // 曲が変わると、色が約1.2秒かけて溶け合うように変わる
+    val c0 by animateColorAsState(colors[0], tween(1200), label = "c0")
+    val c1 by animateColorAsState(colors[1], tween(1200), label = "c1")
+    val c2 by animateColorAsState(colors[2], tween(1200), label = "c2")
+    val c3 by animateColorAsState(colors[3], tween(1200), label = "c3")
+    val c4 by animateColorAsState(colors[4], tween(1200), label = "c4")
+    if (a < 0.003f) return
+    val t by rememberInfiniteTransition(label = "artBg").animateFloat(
+        0f, (2 * Math.PI).toFloat(),
+        infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart),
+        label = "artBgT",
+    )
+    Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = a }) {
+        val w = size.width
+        val h = size.height
+        val r = maxOf(w, h) * 0.78f
+        drawRect(c4)
+        // 大きなぼかし色が、整数倍の周期でゆっくり回る (つなぎ目なしでループ)
+        fun blob(c: Color, n: Int, phase: Float, ax: Float, ay: Float, bx: Float, by: Float) {
+            val cx = w * (bx + ax * cos(n * t + phase))
+            val cy = h * (by + ay * sin(n * t * 1f + phase * 1.3f))
+            drawCircle(
+                Brush.radialGradient(
+                    0f to c.copy(alpha = 0.95f),
+                    0.55f to c.copy(alpha = 0.45f),
+                    1f to Color.Transparent,
+                    center = Offset(cx, cy),
+                    radius = r,
+                ),
+                radius = r,
+                center = Offset(cx, cy),
+            )
+        }
+        blob(c0, 1, 0f, 0.28f, 0.16f, 0.25f, 0.22f)
+        blob(c1, 2, 1.7f, 0.25f, 0.14f, 0.78f, 0.30f)
+        blob(c2, 1, 3.4f, 0.30f, 0.12f, 0.30f, 0.78f)
+        blob(c3, 2, 5.0f, 0.22f, 0.16f, 0.80f, 0.82f)
+        // 下側を少し暗くして、操作ボタンと文字を読みやすく
+        drawRect(Brush.verticalGradient(listOf(Color(0x14000000), Color(0x55000000))))
     }
 }
