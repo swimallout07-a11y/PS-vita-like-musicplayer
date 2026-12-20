@@ -39,6 +39,16 @@ import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import android.graphics.BlurMaskFilter
@@ -318,8 +328,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val songsLabel = stringResource(R.string.songs)
     val albumsLabel = stringResource(R.string.albums)
 
-    Box(Modifier.fillMaxSize().background(VitaBrush).onSizeChanged { rootSize = it }) {
-        Decor()
+    val bgBackdrop = rememberLayerBackdrop()
+    val fullBackdrop = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
+      // ガラスのボタンが透かして見る「背景」。ボタン自身は含めない。
+      Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
+        Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(VitaBrush)) { Decor() }
+        CompositionLocalProvider(LocalBackdrop provides bgBackdrop) {
         val lib = library
         // 下の画面は、奥へ約80°倒れたまま薄く残る。戻ると逆向きに回って起き上がる
         for (i in maxOf(0, topIdx - 1)..stack.lastIndex) {
@@ -596,6 +611,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 )
             }
         }
+        }
+      }
+      CompositionLocalProvider(LocalBackdrop provides fullBackdrop) {
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
                 onClick = { pop() },
@@ -607,6 +625,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
         }
+      }
         dialogContent?.let { d -> d { dialogContent = null } }
     }
 }
@@ -912,8 +931,62 @@ private fun DrawScope.blurRect(color: Color, x: Float, y: Float, w: Float, h: Fl
  * すりガラス調のボタン。質感は設定画面で変えられる:
  * 透明度・屈折(光のにじみ)・反射光の強さと色・縁の光の有無・ボタンの色。
  */
+val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+/** Convx と同じ Kyant0 backdrop によるリキッドグラスのボタン。背面を実際にぼかし・屈折させる。 */
+@Composable
+private fun Modifier.liquidButton(backdrop: Backdrop, corner: Dp, enabled: Boolean, onClick: () -> Unit): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val lit by rememberHold(src)
+    val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 40 else 320), label = "liquid")
+    return this
+        .drawBackdrop(
+            backdrop = backdrop,
+            shape = { RoundedCornerShape(corner) },
+            effects = {
+                vibrancy()
+                blur((1f + 7f * UiSettings.opacity).dp.toPx())
+                lens(
+                    (6f + 16f * UiSettings.refraction).dp.toPx(),
+                    (10f + 40f * UiSettings.refraction).dp.toPx(),
+                )
+            },
+            highlight = if (UiSettings.border) ({ Highlight.Default }) else null,
+            layerBlock = {
+                val sc = 1f + 0.05f * a
+                scaleX = sc
+                scaleY = sc
+            },
+            onDrawSurface = {
+                val tint = UiSettings.tintColor
+                val glow = UiSettings.glowColor
+                drawRect(tint.copy(alpha = 0.05f + 0.45f * UiSettings.opacity))
+                // 上面の反射
+                drawOval(
+                    Brush.verticalGradient(
+                        listOf(glow.copy(alpha = (0.65f * UiSettings.reflection).coerceAtMost(1f)), Color.Transparent),
+                        startY = size.height * 0.04f,
+                        endY = size.height * 0.45f,
+                    ),
+                    topLeft = Offset(size.width * 0.12f, size.height * 0.04f),
+                    size = Size(size.width * 0.76f, size.height * 0.42f),
+                )
+                // 押している間は全体が光る
+                if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.38f * a))
+            },
+        )
+        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+}
+
 @Composable
 private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val bd = LocalBackdrop.current
+    if (bd != null) return liquidButton(bd, corner, enabled, onClick)
+    return classicDropButton(corner, enabled, onClick)
+}
+
+@Composable
+private fun Modifier.classicDropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val lit by rememberHold(src)
     val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 40 else 320), label = "drop")
