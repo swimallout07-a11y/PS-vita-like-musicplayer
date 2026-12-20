@@ -14,8 +14,11 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,7 +57,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -67,27 +70,36 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -158,7 +170,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val albumsLabel = stringResource(R.string.albums)
 
     Box(Modifier.fillMaxSize().background(VitaBrush)) {
-        NoteDecor()
+        Decor()
         val lib = library
         Crossfade(targetState = screen, label = "screen") { s ->
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -200,46 +212,122 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
 
+        if (current != null && screen != Screen.Player) {
+            // 再生中ジャケット (右下・反射つき)
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = 10.dp)
+                    .clickable { stack.add(Screen.Player) },
+            ) {
+                ArtWithReflection(current, side = 72.dp, px = 240, tilt = 14f)
+            }
+        }
         if (stack.size > 1) {
             BackButton(
                 onClick = { stack.removeAt(stack.lastIndex) },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
         }
-        if (current != null && screen != Screen.Player) {
-            Art(
-                song = current,
-                px = 240,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = 16.dp)
-                    .size(76.dp)
-                    .graphicsLayer {
-                        rotationY = 14f
-                        cameraDistance = 12f * density
-                    }
-                    .border(1.dp, Color.White.copy(alpha = 0.6f))
-                    .clickable { stack.add(Screen.Player) },
-            )
-        }
     }
+}
+
+// ---------------------------------------------------------------- ガラス質感 (水滴風)
+
+/** 透明感のある水滴風の角丸ボタン。上に鏡面ハイライト、下に光の溜まり、縁は白く光る。 */
+private fun Modifier.glass(corner: Dp, pressed: Boolean = false): Modifier = drawBehind {
+    val r = corner.toPx()
+    val w = size.width
+    val h = size.height
+    // 本体 (半透明)
+    drawRoundRect(
+        Brush.verticalGradient(
+            listOf(Color(0x66F2D2FF), Color(0x24B060F0), Color(0x3AA040E0), Color(0x80F29CFF))
+        ),
+        cornerRadius = CornerRadius(r, r),
+    )
+    // 上面の鏡面ハイライト
+    drawRoundRect(
+        Brush.verticalGradient(
+            listOf(Color(0xBFFFFFFF), Color(0x1AFFFFFF)),
+            startY = h * 0.06f,
+            endY = h * 0.5f,
+        ),
+        topLeft = Offset(w * 0.04f, h * 0.06f),
+        size = Size(w * 0.92f, h * 0.44f),
+        cornerRadius = CornerRadius(r * 0.8f, r * 0.8f),
+    )
+    // 下側に溜まる光
+    drawRoundRect(
+        Brush.verticalGradient(
+            listOf(Color(0x00FFFFFF), Color(0x66FFFFFF)),
+            startY = h * 0.55f,
+            endY = h * 0.95f,
+        ),
+        topLeft = Offset(w * 0.07f, h * 0.55f),
+        size = Size(w * 0.86f, h * 0.38f),
+        cornerRadius = CornerRadius(r * 0.7f, r * 0.7f),
+    )
+    if (pressed) {
+        drawRoundRect(Color(0x44FFFFFF), cornerRadius = CornerRadius(r, r))
+    }
+    // 縁
+    drawRoundRect(
+        Brush.verticalGradient(listOf(Color.White, Color(0x55FFFFFF), Color(0xCCFFFFFF))),
+        cornerRadius = CornerRadius(r, r),
+        style = Stroke(width = 1.5.dp.toPx()),
+    )
+}
+
+/** 円形版 (戻るボタン用)。 */
+private fun Modifier.glassCircle(): Modifier = drawBehind {
+    val w = size.width
+    val h = size.height
+    drawCircle(Brush.verticalGradient(listOf(Color(0xE6E57CF7), Color(0xE6A93CD8))))
+    drawOval(
+        Brush.verticalGradient(
+            listOf(Color(0xD9FFFFFF), Color(0x11FFFFFF)),
+            startY = h * 0.05f,
+            endY = h * 0.5f,
+        ),
+        topLeft = Offset(w * 0.14f, h * 0.05f),
+        size = Size(w * 0.72f, h * 0.45f),
+    )
+    drawCircle(
+        Brush.verticalGradient(listOf(Color.White, Color(0x55FFFFFF), Color(0xCCFFFFFF))),
+        style = Stroke(width = 1.5.dp.toPx()),
+    )
 }
 
 // ---------------------------------------------------------------- 共通パーツ
 
 @Composable
-private fun NoteDecor() {
+private fun Decor() {
     Canvas(Modifier.fillMaxSize()) {
-        val c = Color.White.copy(alpha = 0.07f)
-        drawCircle(c, radius = size.minDimension * 0.28f, center = Offset(size.width * 0.88f, size.height * 0.62f))
+        // 背景に薄く入る大きな音符
+        val c = Color.White.copy(alpha = 0.045f)
+        drawCircle(c, radius = size.minDimension * 0.26f, center = Offset(size.width * 0.93f, size.height * 0.60f))
         drawRoundRect(
             c,
-            topLeft = Offset(size.width * 0.90f, size.height * 0.18f),
-            size = Size(size.width * 0.05f, size.height * 0.44f),
+            topLeft = Offset(size.width * 0.945f, size.height * 0.16f),
+            size = Size(size.width * 0.045f, size.height * 0.44f),
             cornerRadius = CornerRadius(20f, 20f),
         )
-        drawCircle(c, radius = size.minDimension * 0.14f, center = Offset(size.width * 0.55f, size.height * 0.78f))
+        // 右下に流れる光の筋
+        for (i in 0 until 3) {
+            val x0 = size.width * (0.66f + i * 0.08f)
+            drawPath(
+                Path().apply {
+                    moveTo(x0, size.height)
+                    lineTo(x0 + size.width * 0.04f, size.height)
+                    lineTo(x0 + size.width * 0.20f, size.height * 0.80f)
+                    lineTo(x0 + size.width * 0.16f, size.height * 0.80f)
+                    close()
+                },
+                Color.White.copy(alpha = 0.05f),
+            )
+        }
     }
 }
 
@@ -272,17 +360,61 @@ private fun Header(title: String) {
 }
 
 @Composable
-fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
+private fun rememberArt(song: Song?, px: Int): Bitmap? {
     val ctx = LocalContext.current
     val bmp by produceState<Bitmap?>(null, song?.albumId, px) {
         value = if (song == null) null else ArtLoader.load(ctx, song, px)
     }
-    val b = bmp
+    return bmp
+}
+
+@Composable
+fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
+    val b = rememberArt(song, px)
     if (b != null) {
         Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     } else {
         Box(modifier.background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MusicNote, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.fillMaxSize(0.5f))
+        }
+    }
+}
+
+/** 傾けたジャケット + 下にぼんやり消えていく反射 (本家の再生画面と同じ見た目)。 */
+@Composable
+private fun ArtWithReflection(
+    song: Song?,
+    side: Dp,
+    px: Int = 640,
+    tilt: Float = 12f,
+    reflection: Float = 0.3f,
+) {
+    val bmp = rememberArt(song, px)
+    Column(
+        Modifier.graphicsLayer {
+            rotationY = tilt
+            cameraDistance = 14f * density
+        }
+    ) {
+        Art(song, px, Modifier.size(side))
+        Canvas(
+            Modifier
+                .size(width = side, height = side * reflection)
+                .clipToBounds()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        ) {
+            val s = size.width
+            if (bmp != null) {
+                withTransform({ scale(1f, -1f, Offset(s / 2f, s / 2f)) }) {
+                    drawImage(bmp.asImageBitmap(), dstSize = IntSize(s.toInt(), s.toInt()))
+                }
+            } else {
+                drawRect(Color(0x22FFFFFF))
+            }
+            drawRect(
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.Transparent)),
+                blendMode = BlendMode.DstIn,
+            )
         }
     }
 }
@@ -295,13 +427,20 @@ private fun VitaRow(
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val lit = highlighted || pressed
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(72.dp)
-                .background(if (highlighted) Color(0x33FFFFFF) else Color.Transparent)
-                .clickable(onClick = onClick)
+                .then(
+                    if (lit) Modifier.background(
+                        Brush.verticalGradient(listOf(Color(0x70FFFFFF), Color(0x1AFFFFFF), Color(0x3CFFFFFF)))
+                    ) else Modifier
+                )
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -314,7 +453,7 @@ private fun VitaRow(
                 }
             }
         }
-        HorizontalDivider(color = Color(0x22FFFFFF))
+        HorizontalDivider(color = Color(0x26FFFFFF))
     }
 }
 
@@ -322,13 +461,13 @@ private fun VitaRow(
 private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .offset(x = (-24).dp, y = 16.dp)
+            .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
+            .glassCircle()
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xFFDD6AF0), Color(0xFFB040D6))))
             .clickable(onClick = onClick),
     ) {
-        Canvas(Modifier.align(Alignment.Center).offset(x = 12.dp, y = (-8).dp).size(36.dp)) {
+        Canvas(Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(34.dp)) {
             val w = size.width
             val h = size.height
             val curve = Path().apply {
@@ -459,18 +598,13 @@ private fun TransportIcon(kind: Transport) {
 
 @Composable
 private fun GlossButton(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier
             .height(54.dp)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFFE0A0F4), Color(0xFFB45AE0), Color(0xFF9A3FCB), Color(0xFFB765E2))
-                )
-            )
-            .border(1.dp, Color(0x88FFFFFF), shape)
-            .clickable(onClick = onClick),
+            .glass(13.dp, pressed)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -484,6 +618,84 @@ private fun ExtraButton(icon: ImageVector, labelRes: Int, active: Boolean, onCli
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
         Text(stringResource(labelRes), color = tint, fontSize = 12.sp)
+    }
+}
+
+/** 本家風のシークバー: 細いトラック + 光る黄緑の玉。 */
+@Composable
+private fun VitaSeekBar(
+    fraction: Float,
+    onChange: (Float) -> Unit,
+    onFinish: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val change by rememberUpdatedState(onChange)
+    val finish by rememberUpdatedState(onFinish)
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { o ->
+                    val f = (o.x / size.width).coerceIn(0f, 1f)
+                    change(f)
+                    finish(f)
+                }
+            }
+            .pointerInput(Unit) {
+                var last = 0f
+                detectDragGestures(
+                    onDragStart = { o ->
+                        last = (o.x / size.width).coerceIn(0f, 1f)
+                        change(last)
+                    },
+                    onDragEnd = { finish(last) },
+                    onDragCancel = { finish(last) },
+                ) { c, _ ->
+                    c.consume()
+                    last = (c.position.x / size.width).coerceIn(0f, 1f)
+                    change(last)
+                }
+            }
+    ) {
+        val r = 11.dp.toPx()
+        val trackH = 6.dp.toPx()
+        val cy = size.height / 2f
+        val top = cy - trackH / 2f
+        val x = r + fraction.coerceIn(0f, 1f) * (size.width - 2f * r)
+        val pill = CornerRadius(trackH / 2f)
+
+        // 未再生トラック (暗い半透明)
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color(0x66401078), Color(0x44FFFFFF)), startY = top, endY = top + trackH),
+            topLeft = Offset(0f, top),
+            size = Size(size.width, trackH),
+            cornerRadius = pill,
+        )
+        // 再生済みトラック (明るい黄緑)
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color(0xFFF6FFD0), Color(0xFFB4DE46)), startY = top, endY = top + trackH),
+            topLeft = Offset(0f, top),
+            size = Size(x, trackH),
+            cornerRadius = pill,
+        )
+        // つまみ (光る玉)
+        drawCircle(Color(0x55000000), radius = r + 1.dp.toPx(), center = Offset(x, cy + 1.5.dp.toPx()))
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color(0xFFF4FFB4), Color(0xFFB6E23C), Color(0xFF6E9E1C)),
+                center = Offset(x - r * 0.3f, cy - r * 0.35f),
+                radius = r * 1.4f,
+            ),
+            radius = r,
+            center = Offset(x, cy),
+        )
+        drawCircle(Color.White.copy(alpha = 0.75f), radius = r, center = Offset(x, cy), style = Stroke(1.dp.toPx()))
+        drawOval(
+            Color.White.copy(alpha = 0.6f),
+            topLeft = Offset(x - r * 0.55f, cy - r * 0.82f),
+            size = Size(r * 1.1f, r * 0.7f),
+        )
     }
 }
 
@@ -529,23 +741,18 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 Spacer(Modifier.weight(1f))
                 Text("${fmt(shown)} / ${fmt(duration)}", color = Color.White, fontSize = 15.sp)
             }
-            Slider(
-                value = shown.toFloat().coerceIn(0f, duration.toFloat()),
-                onValueChange = {
+            VitaSeekBar(
+                fraction = shown.toFloat() / duration.toFloat(),
+                onChange = { f ->
                     dragging = true
-                    dragValue = it
+                    dragValue = f * duration
                 },
-                onValueChangeFinished = {
-                    pc.seekTo(dragValue.toLong())
-                    pos = dragValue.toLong()
+                onFinish = { f ->
+                    val target = (f * duration).toLong()
+                    pc.seekTo(target)
+                    pos = target
                     dragging = false
                 },
-                valueRange = 0f..duration.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Lime,
-                    activeTrackColor = Color(0xFFE9F7B0),
-                    inactiveTrackColor = Color(0x55FFFFFF),
-                ),
             )
         }
     }
@@ -575,14 +782,21 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         if (landscape) {
-            val artSize = minOf(maxHeight - 24.dp, maxWidth * 0.42f)
+            // ジャケットの下端が戻るボタン (左下) に重ならないよう、下に 76dp の余白を残す
+            val topPad = 12.dp
+            val artSize = maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
             Row(
-                Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = 28.dp, end = 28.dp, top = topPad),
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
-                TiltedArt(song, artSize)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ArtWithReflection(song, artSize)
+                Column(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                ) {
                     info()
                     seek()
                     controls()
@@ -590,7 +804,7 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 }
             }
         } else {
-            val artSize = minOf(maxWidth * 0.7f, maxHeight * 0.38f)
+            val artSize = minOf(maxWidth * 0.68f, maxHeight * 0.32f)
             Column(
                 Modifier
                     .fillMaxSize()
@@ -599,7 +813,7 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                TiltedArt(song, artSize)
+                ArtWithReflection(song, artSize)
                 info()
                 seek()
                 controls()
@@ -609,20 +823,6 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
     }
 
     if (showEq) EqualizerDialog(onDismiss = { showEq = false })
-}
-
-@Composable
-private fun TiltedArt(song: Song, size: androidx.compose.ui.unit.Dp) {
-    Art(
-        song = song,
-        px = 640,
-        modifier = Modifier
-            .size(size)
-            .graphicsLayer {
-                rotationY = 12f
-                cameraDistance = 14f * density
-            },
-    )
 }
 
 @Composable

@@ -1,10 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- 影 -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M50,34 L74,28 L74,68 A9,9 0 1 1 66,60 L66,41 L58,43 L58,74 A9,9 0 1 1 50,66 Z" />
+        android:fillColor="#33000000"
+        android:pathData="M20,56 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0 Z" />
+
+    <!-- ディスク本体 (紫のグラデーション) -->
+    <path android:pathData="M20,54 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30" android:startY="22"
+                android:endX="82" android:endY="88"
+                android:type="linear">
+                <item android:color="#FFC77BEF" android:offset="0.0" />
+                <item android:color="#FF9A3FD0" android:offset="0.5" />
+                <item android:color="#FF7A25B8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 外周の縁 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeWidth="0.8"
+        android:pathData="M20,54 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0 Z" />
+
+    <!-- 大きな白い音符 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,36 L67,30 L67,40 L46,45 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,36 L46,36 L46,72 L40,72 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61,32 L67,32 L67,66 L61,66 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M29,72 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M51,66 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0 Z" />
+
+    <!-- 中央の穴 -->
+    <path
+        android:fillColor="#FFE6E6EE"
+        android:strokeColor="#FF9A9AA8"
+        android:strokeWidth="1"
+        android:pathData="M48,54 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z" />
+    <path
+        android:fillColor="#FF5A1E96"
+        android:pathData="M52,54 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z" />
+
+    <!-- STEREO の帯 -->
+    <path
+        android:fillColor="#FF2B1250"
+        android:pathData="M46,79 L62,79 L62,83 L46,83 Z" />
+
+    <!-- 上面の光沢 -->
+    <path android:pathData="M24,46 a30,22 0 0,1 60,0 a30,14 0 0,0 -60,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54" android:startY="22"
+                android:endX="54" android:endY="48"
+                android:type="linear">
+                <item android:color="#99FFFFFF" android:offset="0.0" />
+                <item android:color="#00FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
