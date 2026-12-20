@@ -62,7 +62,9 @@ object MusicRepository {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR " +
+            "(${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 " +
+            "AND ${MediaStore.Audio.Media.IS_ALARM} = 0)) AND ${MediaStore.Audio.Media.DURATION} > 0"
         val result = ArrayList<Song>()
         context.contentResolver.query(collection, projection, selection, null, null)?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)

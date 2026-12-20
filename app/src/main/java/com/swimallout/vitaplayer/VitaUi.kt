@@ -235,68 +235,76 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
 
 // ---------------------------------------------------------------- ガラス質感 (水滴風)
 
-/** 透明感のある水滴風の角丸ボタン。上に鏡面ハイライト、下に光の溜まり、縁は白く光る。 */
+/**
+ * 水滴風のガラスボタン。外枠は付けず、面のグラデーションだけで立体感を出す。
+ * 深い紫の本体 → 上半分に柔らかい光の膜 → 下端に光の溜まり。
+ */
 private fun Modifier.glass(corner: Dp, pressed: Boolean = false): Modifier = drawBehind {
     val r = corner.toPx()
     val w = size.width
     val h = size.height
-    // 本体 (半透明)
+    val cr = CornerRadius(r, r)
+    // 本体
     drawRoundRect(
         Brush.verticalGradient(
-            listOf(Color(0x66F2D2FF), Color(0x24B060F0), Color(0x3AA040E0), Color(0x80F29CFF))
+            0f to Color(0xFFA24FD8),
+            0.5f to Color(0xFF7E2AC0),
+            1f to Color(0xFFC06BE8),
         ),
-        cornerRadius = CornerRadius(r, r),
+        cornerRadius = cr,
     )
-    // 上面の鏡面ハイライト
+    // 下端の光の溜まり (内側に向かってぼやける)
     drawRoundRect(
         Brush.verticalGradient(
-            listOf(Color(0xBFFFFFFF), Color(0x1AFFFFFF)),
-            startY = h * 0.06f,
-            endY = h * 0.5f,
+            0.55f to Color(0x00FFFFFF),
+            1f to Color(0x59FFFFFF),
         ),
-        topLeft = Offset(w * 0.04f, h * 0.06f),
-        size = Size(w * 0.92f, h * 0.44f),
-        cornerRadius = CornerRadius(r * 0.8f, r * 0.8f),
+        cornerRadius = cr,
     )
-    // 下側に溜まる光
-    drawRoundRect(
-        Brush.verticalGradient(
-            listOf(Color(0x00FFFFFF), Color(0x66FFFFFF)),
-            startY = h * 0.55f,
-            endY = h * 0.95f,
-        ),
-        topLeft = Offset(w * 0.07f, h * 0.55f),
-        size = Size(w * 0.86f, h * 0.38f),
-        cornerRadius = CornerRadius(r * 0.7f, r * 0.7f),
-    )
-    if (pressed) {
-        drawRoundRect(Color(0x44FFFFFF), cornerRadius = CornerRadius(r, r))
+    // 上半分の光の膜: 上は明るく、中央で消える。端まで届かせず面になじませる
+    val top = Path().apply {
+        addRoundRect(
+            androidx.compose.ui.geometry.RoundRect(
+                left = 0f, top = 0f, right = w, bottom = h * 0.52f,
+                topLeftCornerRadius = cr, topRightCornerRadius = cr,
+                bottomLeftCornerRadius = CornerRadius(r * 0.5f, r * 0.5f),
+                bottomRightCornerRadius = CornerRadius(r * 0.5f, r * 0.5f),
+            )
+        )
     }
-    // 縁
-    drawRoundRect(
-        Brush.verticalGradient(listOf(Color.White, Color(0x55FFFFFF), Color(0xCCFFFFFF))),
-        cornerRadius = CornerRadius(r, r),
-        style = Stroke(width = 1.5.dp.toPx()),
+    drawPath(
+        top,
+        Brush.verticalGradient(
+            0f to Color(0x66FFFFFF),
+            1f to Color(0x0DFFFFFF),
+            endY = h * 0.52f,
+        ),
     )
+    if (pressed) drawRoundRect(Color(0x40FFFFFF), cornerRadius = cr)
 }
 
 /** 円形版 (戻るボタン用)。 */
 private fun Modifier.glassCircle(): Modifier = drawBehind {
     val w = size.width
     val h = size.height
-    drawCircle(Brush.verticalGradient(listOf(Color(0xE6E57CF7), Color(0xE6A93CD8))))
-    drawOval(
+    drawCircle(
         Brush.verticalGradient(
-            listOf(Color(0xD9FFFFFF), Color(0x11FFFFFF)),
-            startY = h * 0.05f,
-            endY = h * 0.5f,
-        ),
-        topLeft = Offset(w * 0.14f, h * 0.05f),
-        size = Size(w * 0.72f, h * 0.45f),
+            0f to Color(0xFFD27CF2),
+            0.55f to Color(0xFFA33FD6),
+            1f to Color(0xFFD283F0),
+        )
     )
     drawCircle(
-        Brush.verticalGradient(listOf(Color.White, Color(0x55FFFFFF), Color(0xCCFFFFFF))),
-        style = Stroke(width = 1.5.dp.toPx()),
+        Brush.verticalGradient(0.6f to Color(0x00FFFFFF), 1f to Color(0x4DFFFFFF)),
+    )
+    drawOval(
+        Brush.verticalGradient(
+            listOf(Color(0x80FFFFFF), Color(0x0DFFFFFF)),
+            startY = 0f,
+            endY = h * 0.5f,
+        ),
+        topLeft = Offset(w * 0.16f, h * 0.04f),
+        size = Size(w * 0.68f, h * 0.46f),
     )
 }
 
@@ -828,7 +836,7 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
 @Composable
 private fun EqualizerDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val eq = PlaybackService.equalizer
+    val eq = remember { PlaybackService.ensureEqualizer() }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
