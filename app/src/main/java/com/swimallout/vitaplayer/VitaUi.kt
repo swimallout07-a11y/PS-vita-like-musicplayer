@@ -563,12 +563,25 @@ fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
 
 /** 押している間、白いハイライトが全面に入る (離すとふわっと消える)。 */
 @Composable
-private fun Modifier.vitaPress(shape: Shape, strength: Float = 0.5f, onClick: () -> Unit): Modifier {
+private fun Modifier.vitaPress(
+    shape: Shape,
+    strength: Float = 0.5f,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val a by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 30 else 320), label = "press")
+    // 一瞬のタップでも光ったのが見えるよう、最低でも少しの間は点灯を保つ
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (pressed) lit = true else {
+            delay(140)
+            lit = false
+        }
+    }
+    val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 30 else 300), label = "press")
     return this
-        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
         .drawWithContent {
             drawContent()
             if (a > 0.01f) {
@@ -874,12 +887,18 @@ private fun TransportIcon(kind: Transport) {
 }
 
 @Composable
-private fun GlossButton(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun GlossButton(
+    modifier: Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
     Box(
         modifier
             .height(54.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f } // 押せないときは暗くする
             .glass(13.dp)
-            .vitaPress(RoundedCornerShape(13.dp), 0.5f, onClick),
+            .vitaPress(RoundedCornerShape(13.dp), 0.65f, enabled, onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -1045,11 +1064,11 @@ private fun PlayerScreen(
 
     val controls: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlossButton(Modifier.weight(1f), onClick = { pc.previous() }) { TransportIcon(Transport.Prev) }
+            GlossButton(Modifier.weight(1f), enabled = state.hasPrevious, onClick = { pc.previous() }) { TransportIcon(Transport.Prev) }
             GlossButton(Modifier.weight(1f), onClick = { pc.togglePlay() }) {
                 TransportIcon(if (state.isPlaying) Transport.Pause else Transport.Play)
             }
-            GlossButton(Modifier.weight(1f), onClick = { pc.next() }) { TransportIcon(Transport.Next) }
+            GlossButton(Modifier.weight(1f), enabled = state.hasNext, onClick = { pc.next() }) { TransportIcon(Transport.Next) }
         }
     }
 

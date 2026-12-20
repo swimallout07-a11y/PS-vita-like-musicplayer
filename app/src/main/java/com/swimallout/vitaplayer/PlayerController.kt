@@ -41,6 +41,8 @@ class PlayerController(context: Context) {
         val shuffle: Boolean = false,
         val repeat: Int = Player.REPEAT_MODE_OFF,
         val durationMs: Long = 0L,
+        val hasNext: Boolean = false,
+        val hasPrevious: Boolean = false,
     )
 
     private val appContext = context.applicationContext
@@ -82,6 +84,8 @@ class PlayerController(context: Context) {
             shuffle = c.shuffleModeEnabled,
             repeat = c.repeatMode,
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
+            hasNext = c.hasNextMediaItem(),
+            hasPrevious = c.hasPreviousMediaItem(),
         )
     }
 
