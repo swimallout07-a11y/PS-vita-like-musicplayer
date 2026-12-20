@@ -139,22 +139,57 @@ class Library(val songs: List<Song>) {
 }
 
 object ArtLoader {
-    private val cache = object : LruCache<String, Bitmap>(96 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(128 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
     fun peek(song: Song, px: Int): Bitmap? = cache.get("${song.albumId}_$px")
 
+    private fun diskFile(context: Context, key: String) = java.io.File(context.cacheDir, "art/$key.jpg")
+
+    /** メモリ → ディスクキャッシュ → MediaStore の順に探す。2回目以降はディスクから素早く読める。 */
     suspend fun load(context: Context, song: Song, px: Int): Bitmap? = withContext(Dispatchers.IO) {
         val key = "${song.albumId}_$px"
         cache.get(key)?.let { return@withContext it }
+        val f = diskFile(context, key)
+        if (f.exists()) {
+            val d = android.graphics.BitmapFactory.decodeFile(f.path)
+            if (d != null) {
+                cache.put(key, d)
+                return@withContext d
+            }
+        }
         val bmp = try {
             context.contentResolver.loadThumbnail(song.uri, Size(px, px), null)
         } catch (e: Exception) {
             null
         }
-        if (bmp != null) cache.put(key, bmp)
+        if (bmp != null) {
+            cache.put(key, bmp)
+            try {
+                f.parentFile?.mkdirs()
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            } catch (_: Exception) {
+            }
+        }
         bmp
+    }
+
+    /** 起動後に裏で、全アルバムのジャケットをディスクキャッシュへ作っておく (曲送りでの読み込み待ちを無くす)。 */
+    suspend fun warmUp(context: Context, songs: List<Song>, px: Int) = withContext(Dispatchers.IO) {
+        for (s in songs.distinctBy { it.albumId }) {
+            val key = "${s.albumId}_$px"
+            if (diskFile(context, key).exists()) continue
+            try {
+                val bmp = context.contentResolver.loadThumbnail(s.uri, Size(px, px), null)
+                val f = diskFile(context, key)
+                f.parentFile?.mkdirs()
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                bmp.recycle()
+            } catch (_: Exception) {
+            }
+            kotlinx.coroutines.yield()
+        }
     }
 }
 

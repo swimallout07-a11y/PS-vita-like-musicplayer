@@ -50,6 +50,8 @@ import com.kyant.backdrop.highlight.Highlight
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import android.graphics.BlurMaskFilter
 import androidx.compose.foundation.interaction.PressInteraction
@@ -321,9 +323,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
     // 前後のジャケットを先に読み込んでおく (切り替え時の点滅防止)
+    LaunchedEffect(library) {
+        library?.let { ArtLoader.warmUp(ctx, it.allSongs, 480) }
+    }
     LaunchedEffect(entries) {
-        for (e in entries.sortedBy { abs(it.v - state.curV) }) {
-            if (abs(e.v - state.curV) <= 24) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
+        // 近い順に、3枚ずつ並行して先読み
+        val near = entries.sortedBy { abs(it.v - state.curV) }.filter { abs(it.v - state.curV) <= 40 }
+        for (chunk in near.chunked(3)) {
+            coroutineScope {
+                chunk.map { e -> async { library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) } } }.awaitAll()
+            }
         }
     }
     fun showAdd(song: Song) {
@@ -882,7 +891,7 @@ fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
         Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     } else if (!done) {
         // 読み込み中は、音符を出さず薄い面だけ (ちらつき防止)
-        Box(modifier.background(Color(0x1AFFFFFF)))
+        Box(modifier.background(Color(0x40FFFFFF)))
     } else {
         Box(modifier.background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MusicNote, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.fillMaxSize(0.5f))
@@ -1998,7 +2007,7 @@ private fun SettingsScreen(pc: PlayerController) {
             SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
                 UiSettings.fling = it; UiSettings.save()
             }
-            SettingSlider("最小化したジャケットの角度 (Y軸まわり)", UiSettings.thumbAngle, 0f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
+            SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
 
