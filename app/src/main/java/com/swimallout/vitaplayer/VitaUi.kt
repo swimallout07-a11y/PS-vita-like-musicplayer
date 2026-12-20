@@ -39,6 +39,15 @@ import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import android.graphics.BlurMaskFilter
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -106,6 +115,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -127,6 +137,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -237,33 +248,45 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
 
-    // ジャケットのスワイプ状態。slideVal が +1 なら「次の曲」が正面、-1 なら「前の曲」が正面
+    // カバーフローの状態。anchor は「slideVal=0 のとき正面にいる曲」の通し番号。
+    // 曲が変わるとき slideVal を滑らかに動かし、終わったら anchor を付け替える (見た目は連続したまま)。
+    var anchor by remember { mutableIntStateOf(0) }
+    var anchorReady by remember { mutableStateOf(false) }
     var slideVal by remember { mutableFloatStateOf(0f) }
-    var commitFrom by remember { mutableStateOf<Long?>(null) }
-    var commitDir by remember { mutableIntStateOf(0) }
     var flipped by remember { mutableStateOf(false) }
-    val t = slideVal - (if (commitFrom != null && state.mediaId != commitFrom) commitDir else 0)
-    val prevSong = state.prevMediaId?.let { library?.byId?.get(it) }
-    val nextSong = state.nextMediaId?.let { library?.byId?.get(it) }
-    // いま正面に出ている曲 (スワイプ中はリアルタイムに切り替わる)
-    val frontSong = when {
-        t > 0.5f && nextSong != null -> nextSong
-        t < -0.5f && prevSong != null -> prevSong
-        else -> current
-    }
-    LaunchedEffect(state.mediaId) {
-        if (commitFrom != null && state.mediaId != commitFrom) {
+    val entries = state.entries
+    val frontV = anchor + slideVal.roundToInt()
+    val frontSong = entries.firstOrNull { it.v == frontV }?.let { library?.byId?.get(it.id) } ?: current
+    LaunchedEffect(state.mediaId, state.curV) {
+        if (state.mediaId == null) return@LaunchedEffect
+        if (!anchorReady) {
+            anchor = state.curV
             slideVal = 0f
-            commitFrom = null
-            commitDir = 0
+            anchorReady = true
+            return@LaunchedEffect
         }
-        flipped = false
+        if (anchor != state.curV) {
+            val d = (state.curV - anchor).toFloat()
+            if (screen == Screen.Player && abs(d) <= 2f) {
+                animate(slideVal, d, animationSpec = tween(380, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
+            }
+            anchor = state.curV
+            slideVal = 0f
+        }
     }
+    LaunchedEffect(state.mediaId) { flipped = false }
     LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
     val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
-    val fileInfo by produceState<List<Pair<String, String>>?>(null, current?.id, flipped) {
-        value = null
-        if (flipped && current != null) value = withContext(Dispatchers.IO) { FileInfoLoader.load(ctx, current) }
+    val infoCache = remember { mutableStateMapOf<Long, List<Pair<String, String>>>() }
+    LaunchedEffect(current?.id, flipped) {
+        val f = current
+        if (flipped && f != null && f.id !in infoCache) {
+            infoCache[f.id] = withContext(Dispatchers.IO) { FileInfoLoader.load(ctx, f) }
+        }
+    }
+    // 前後のジャケットを先に読み込んでおく (切り替え時の点滅防止)
+    LaunchedEffect(entries) {
+        for (e in entries) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
     }
     val songsLabel = stringResource(R.string.songs)
     val albumsLabel = stringResource(R.string.albums)
@@ -352,80 +375,91 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val cx = lerp(thumbX + thumbW / 2f, pr.center.x, p)
             val top = lerp(thumbY, pr.top, p)
 
-            val covers = buildList {
-                prevSong?.let { add(it to -1) }
-                nextSong?.let { add(it to 1) }
-                add(current to 0)
-            }.sortedByDescending { abs(it.second - t) }
-            for ((sg, k) in covers) {
-                key(k) {
-                    val pos = k - t
-                    val sc = lerp(1f, 0.78f, abs(pos).coerceAtMost(1f))
+            val lib2 = library
+            val shown = entries.mapNotNull { e ->
+                val sg = lib2?.byId?.get(e.id) ?: return@mapNotNull null
+                val pos = (e.v - anchor) - slideVal
+                if (abs(pos) < 3.2f) Triple(e, sg, pos) else null
+            }
+            for ((e, sg, pos) in shown) {
+                key(e.v) {
+                    val ap = abs(pos)
+                    val sgn = if (pos < 0f) -1f else 1f
+                    val near = ap.coerceAtMost(1f)
+                    val sc = if (portrait) lerp(1f, 0.78f, near) else lerp(1f, 0.86f, near)
                     val sidePx = w * sc
-                    val dx = pos * w * 0.55f * spread
-                    val tilt = lerp(14f, 12f, p) + (-pos).coerceIn(-1.3f, 1.3f) * 55f * spread
-                    val center = k == 0
+                    val far = (ap - 1f).coerceAtLeast(0f)
+                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.2f) * w * spread else 0f
+                    val dy = if (portrait) 0f else sgn * (near * 0.34f + far * 0.12f) * w * spread
+                    // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
+                    val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
+                    val fade = (3f - ap).coerceIn(0f, 1f)
+                    val alpha = (1f - near) + near * spread * fade
+                    val isCur = e.v == state.curV
                     ArtWithReflection(
                         sg,
                         side = with(density) { sidePx.toDp() },
                         px = 480,
                         tilt = tilt,
-                        flip = if (center) flipP else 0f,
-                        back = if (center) ({ FileInfoPanel(fileInfo) }) else null,
+                        flip = if (isCur) flipP else 0f,
+                        back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
+                            .zIndex(-ap)
                             .offset {
                                 IntOffset(
                                     (cx + dx - sidePx / 2f).roundToInt(),
-                                    (top + (w - sidePx) / 2f).roundToInt(),
+                                    (top + dy + (w - sidePx) / 2f).roundToInt(),
                                 )
                             }
-                            .graphicsLayer { alpha = if (center) 1f else spread }
+                            .graphicsLayer { this.alpha = alpha }
                             .then(
-                                if (center && screen != Screen.Player) Modifier.clickable { push(Screen.Player) }
+                                if (ap < 0.5f && screen != Screen.Player) Modifier.clickable { push(Screen.Player) }
                                 else Modifier
                             ),
                     )
                 }
             }
 
-            // ジャケットの上でのスワイプ: 左右=曲送り / 下=最小化 / 上=裏返してファイル情報
+            // ジャケットの上でのスワイプ
+            //  縦画面: 左右=曲送り / 下=最小化 / 上=裏返してファイル情報
+            //  横画面: 上=次の曲 / 下=前の曲 / 右=ファイル情報 / 左=戻る
             if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f) {
-                val stepPx by rememberUpdatedState(pr.width * 0.55f)
+                val stepPx by rememberUpdatedState(if (portrait) pr.width * 0.55f else pr.width * 0.5f)
                 val slopThreshold = with(density) { 72.dp.toPx() }
                 fun settle(to: Float, then: () -> Unit = {}) {
                     scope.launch {
-                        animate(slideVal, to, animationSpec = tween(200, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
+                        animate(slideVal, to, animationSpec = tween(220, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
                         then()
                     }
                 }
-                fun finish(axis: Int, ty: Float) {
-                    when (axis) {
-                        1 -> {
-                            val v = slideVal
-                            val dir = if (v > 0.3f && state.hasNext) 1 else if (v < -0.3f && state.hasPrevious) -1 else 0
-                            if (dir != 0) {
-                                commitFrom = state.mediaId
-                                commitDir = dir
-                                settle(dir.toFloat()) {
-                                    if (dir > 0) pc.nextItem() else pc.previousItem()
-                                    scope.launch {
-                                        delay(1500)
-                                        if (commitFrom != null) {
-                                            commitFrom = null
-                                            commitDir = 0
-                                            settle(0f)
-                                        }
-                                    }
+                fun finish(axis: Int, tx: Float, ty: Float) {
+                    val skipAxis = if (portrait) 1 else 2
+                    if (axis == skipAxis) {
+                        val v = slideVal
+                        val dir = if (v > 0.3f && state.hasNext) 1 else if (v < -0.3f && state.hasPrevious) -1 else 0
+                        if (dir != 0) {
+                            settle(dir.toFloat()) {
+                                if (dir > 0) pc.nextItem() else pc.previousItem()
+                                scope.launch {
+                                    delay(1500)
+                                    if (state.curV == anchor && slideVal != 0f) settle(0f)
                                 }
-                            } else {
-                                settle(0f)
                             }
+                        } else {
+                            settle(0f)
                         }
-                        2 -> {
+                    } else if (axis != 0) {
+                        if (portrait) {
                             if (ty > slopThreshold) {
                                 if (flipped) flipped = false else pop()
                             } else if (ty < -slopThreshold) {
                                 flipped = true
+                            }
+                        } else {
+                            if (tx > slopThreshold) {
+                                flipped = true
+                            } else if (tx < -slopThreshold) {
+                                if (flipped) flipped = false else pop()
                             }
                         }
                     }
@@ -438,7 +472,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             height = with(density) { pr.height.toDp() },
                         )
                         .pointerInput(Unit) { detectTapGestures { flipped = !flipped } }
-                        .pointerInput(Unit) {
+                        .pointerInput(portrait) {
                             var tx = 0f
                             var ty = 0f
                             var axis = 0
@@ -449,13 +483,14 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     ty = 0f
                                     axis = 0
                                 },
-                                onDragEnd = { finish(axis, ty) },
-                                onDragCancel = { finish(axis, ty) },
+                                onDragEnd = { finish(axis, tx, ty) },
+                                onDragCancel = { finish(axis, tx, ty) },
                             ) { change, drag ->
                                 tx += drag.x
                                 ty += drag.y
                                 if (axis == 0 && (abs(tx) > slop || abs(ty) > slop)) axis = if (abs(tx) > abs(ty)) 1 else 2
-                                if (axis == 1) slideVal = (-tx / stepPx).coerceIn(-1.2f, 1.2f)
+                                if (portrait && axis == 1) slideVal = (-tx / stepPx).coerceIn(-1.2f, 1.2f)
+                                if (!portrait && axis == 2) slideVal = (-ty / stepPx).coerceIn(-1.2f, 1.2f)
                                 if (axis != 0) change.consume()
                             }
                         }
@@ -623,15 +658,36 @@ private fun Modifier.glassCircle(): Modifier = drawBehind {
 @Composable
 private fun Decor() {
     Canvas(Modifier.fillMaxSize()) {
-        // 背景に薄く入る大きな音符
-        val c = Color.White.copy(alpha = 0.045f)
-        drawCircle(c, radius = size.minDimension * 0.26f, center = Offset(size.width * 0.93f, size.height * 0.60f))
-        drawRoundRect(
-            c,
-            topLeft = Offset(size.width * 0.945f, size.height * 0.16f),
-            size = Size(size.width * 0.045f, size.height * 0.44f),
-            cornerRadius = CornerRadius(20f, 20f),
-        )
+        // 背景に薄く入る、8分音符が2つ連なった形 (♫)
+        fun beamedNotes(cx: Float, cy: Float, u: Float, alpha: Float) {
+            val col = Color.Black.copy(alpha = alpha)
+            val gap = u * 2.0f           // 2つの音符の間隔
+            val stemH = u * 3.6f
+            val headW = u * 1.25f
+            val headH = u * 0.95f
+            val stemW = u * 0.20f
+            for (i in 0..1) {
+                val hx = cx + i * gap
+                withTransform({ rotate(-22f, Offset(hx, cy)) }) {
+                    drawOval(col, Offset(hx - headW / 2f, cy - headH / 2f), Size(headW, headH))
+                }
+                drawRect(col, Offset(hx + headW * 0.42f, cy - stemH), Size(stemW, stemH))
+            }
+            // 2本の符幹をつなぐ太い旗(ビーム)
+            drawPath(
+                Path().apply {
+                    moveTo(cx + headW * 0.42f, cy - stemH)
+                    lineTo(cx + gap + headW * 0.42f + stemW, cy - stemH - u * 0.55f)
+                    lineTo(cx + gap + headW * 0.42f + stemW, cy - stemH + u * 0.35f)
+                    lineTo(cx + headW * 0.42f, cy - stemH + u * 0.95f)
+                    close()
+                },
+                col,
+            )
+        }
+        val big = size.minDimension * 0.17f
+        beamedNotes(size.width * 0.86f, size.height * 0.62f, big, 0.20f)
+        beamedNotes(size.width * 0.56f, size.height * 0.20f, big * 0.42f, 0.17f)
         // 右下に流れる光の筋
         for (i in 0 until 3) {
             val x0 = size.width * (0.66f + i * 0.08f)
@@ -680,10 +736,38 @@ private fun Header(title: String) {
 @Composable
 private fun rememberArt(song: Song?, px: Int): Bitmap? {
     val ctx = LocalContext.current
-    val bmp by produceState<Bitmap?>(null, song?.albumId, px) {
-        value = if (song == null) null else ArtLoader.load(ctx, song, px)
+    var bmp by remember(song?.albumId, px) { mutableStateOf(song?.let { ArtLoader.peek(it, px) }) }
+    LaunchedEffect(song?.albumId, px) {
+        if (bmp == null && song != null) bmp = ArtLoader.load(ctx, song, px)
     }
     return bmp
+}
+
+/** 押した瞬間に点灯し、指を離しても最低 hold ミリ秒は点灯を保つ (一瞬のタップでも必ず見える)。 */
+@Composable
+private fun rememberHold(src: MutableInteractionSource, hold: Long = 170L): State<Boolean> {
+    val lit = remember { mutableStateOf(false) }
+    LaunchedEffect(src) {
+        coroutineScope {
+            var off: Job? = null
+            src.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> {
+                        off?.cancel()
+                        lit.value = true
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        off?.cancel()
+                        off = launch {
+                            delay(hold)
+                            lit.value = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return lit
 }
 
 @Composable
@@ -726,22 +810,28 @@ private fun FileInfoPanel(info: List<Pair<String, String>>?) {
     }
 }
 
+/** ぼかした角丸矩形 (光のにじみ・影用)。 */
+private fun DrawScope.blurRect(color: Color, x: Float, y: Float, w: Float, h: Float, r: Float, blur: Float) {
+    if (blur <= 0.5f) return
+    drawIntoCanvas { c ->
+        val p = android.graphics.Paint().apply {
+            isAntiAlias = true
+            this.color = color.toArgb()
+            maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+        }
+        c.nativeCanvas.drawRoundRect(x, y, x + w, y + h, r, r, p)
+    }
+}
+
 /**
- * 水滴のようなボタン。半透明の水の塊に、上のハイライト・下の光の溜まり・小さな光点が乗る。
- * 押すと水滴全体の光が強くなる。
+ * すりガラス調のボタン。ぼかした半透明の本体、縁に回り込む光、
+ * 上面のなだらかな反射、下側のにじむ屈折光からなる。押すと全体が明るく光る。
  */
 @Composable
 private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    var lit by remember { mutableStateOf(false) }
-    LaunchedEffect(pressed) {
-        if (pressed) lit = true else {
-            delay(140)
-            lit = false
-        }
-    }
-    val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 30 else 300), label = "drop")
+    val lit by rememberHold(src)
+    val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 40 else 320), label = "drop")
     return this
         .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
         .drawWithContent {
@@ -750,65 +840,59 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
             val h = size.height
             val r = minOf(corner.toPx(), minOf(w, h) / 2f)
             val cr = CornerRadius(r, r)
-            // 落ちる影
-            for (i in 1..4) {
+            val shape = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, cr)) }
+            // 柔らかく落ちる影
+            blurRect(Color(0x552A0A55), 2f * dp, 7f * dp, w - 4f * dp, h - 2f * dp, r, 12f * dp)
+            // ガラスの本体
+            drawPath(
+                shape,
+                Brush.verticalGradient(
+                    0f to Color(0x4DFFFFFF),
+                    0.5f to Color(0x24E8CFFF),
+                    1f to Color(0x3DFFFFFF),
+                ),
+            )
+            clipPath(shape) {
+                // 内側のにじんだ光 (ぼかし)
+                blurRect(Color(0x66FFFFFF), w * 0.12f, h * 0.06f, w * 0.76f, h * 0.30f, r * 0.8f, 9f * dp)
+                blurRect(Color(0x55FFB8F0), w * 0.08f, h * 0.70f, w * 0.84f, h * 0.45f, r, 11f * dp)
+                blurRect(Color(0x338FD8FF), -w * 0.1f, h * 0.55f, w * 0.35f, h * 0.7f, r, 14f * dp)
+                if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.30f * a))
+                drawContent()
+                // 上面のなだらかな反射 (細い帯)
                 drawRoundRect(
-                    Color(0xFF2A0A55).copy(alpha = 0.09f),
-                    topLeft = Offset(-i * 0.8f * dp, 3f * dp - i * 0.6f * dp),
-                    size = Size(w + i * 1.6f * dp, h + i * 1.6f * dp),
-                    cornerRadius = CornerRadius(r + i * dp, r + i * dp),
-                )
-            }
-            // 水の本体 (半透明)
-            drawRoundRect(
-                Brush.verticalGradient(
-                    0f to Color(0xA6C28AF0),
-                    0.45f to Color(0x66822AC8),
-                    1f to Color(0xA6F2AAF8),
-                ),
-                cornerRadius = cr,
-            )
-            if (a > 0.01f) drawRoundRect(Color.White.copy(alpha = 0.28f * a), cornerRadius = cr)
-            drawContent()
-            // 下に溜まる光 (屈折)
-            drawRoundRect(
-                Brush.verticalGradient(
-                    listOf(Color(0x00FFFFFF), Color(0x66FFFFFF)),
-                    startY = h * 0.60f,
-                    endY = h * 0.95f,
-                ),
-                topLeft = Offset(w * 0.10f, h * 0.60f),
-                size = Size(w * 0.80f, h * 0.33f),
-                cornerRadius = CornerRadius(r * 0.6f, r * 0.6f),
-            )
-            // 上面の大きなハイライト
-            drawRoundRect(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.78f + 0.22f * a), Color.White.copy(alpha = 0.08f + 0.24f * a)),
-                    startY = h * 0.06f,
-                    endY = h * 0.50f,
-                ),
-                topLeft = Offset(w * 0.06f, h * 0.07f),
-                size = Size(w * 0.88f, h * 0.43f),
-                cornerRadius = CornerRadius(r * 0.78f, r * 0.78f),
-            )
-            // 小さな光点
-            drawOval(
-                Color.White.copy(alpha = 0.95f),
-                topLeft = Offset(w * 0.11f, h * 0.13f),
-                size = Size(w * 0.07f, h * 0.11f),
-            )
-            // 押している間は水滴全体がふわっと光る
-            if (a > 0.01f) {
-                drawRoundRect(
-                    Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.6f * a), Color.Transparent),
-                        center = Offset(w / 2f, h * 0.45f),
-                        radius = maxOf(w, h) * 0.6f,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.55f + 0.2f * a), Color.White.copy(alpha = 0.04f)),
+                        startY = h * 0.04f,
+                        endY = h * 0.48f,
                     ),
-                    cornerRadius = cr,
+                    topLeft = Offset(w * 0.05f, h * 0.05f),
+                    size = Size(w * 0.90f, h * 0.43f),
+                    cornerRadius = CornerRadius(r * 0.85f, r * 0.85f),
                 )
+                if (a > 0.01f) {
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.55f * a), Color.Transparent),
+                            center = Offset(w / 2f, h * 0.5f),
+                            radius = maxOf(w, h) * 0.65f,
+                        )
+                    )
+                }
             }
+            // 縁に回り込む光: 左上と右下が明るく、他は薄い
+            drawPath(
+                shape,
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.95f),
+                    0.35f to Color.White.copy(alpha = 0.18f),
+                    0.65f to Color.White.copy(alpha = 0.18f),
+                    1f to Color.White.copy(alpha = 0.75f),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
+                style = Stroke(width = 1.3f * dp),
+            )
         }
 }
 
@@ -821,15 +905,7 @@ private fun Modifier.vitaPress(
     onClick: () -> Unit,
 ): Modifier {
     val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    // 一瞬のタップでも光ったのが見えるよう、最低でも少しの間は点灯を保つ
-    var lit by remember { mutableStateOf(false) }
-    LaunchedEffect(pressed) {
-        if (pressed) lit = true else {
-            delay(140)
-            lit = false
-        }
-    }
+    val lit by rememberHold(src)
     val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 30 else 300), label = "press")
     return this
         .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
@@ -923,7 +999,7 @@ private fun VitaRow(
     leading: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val pressed by rememberHold(interaction)
     val pressAlpha by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 30 else 320), label = "rowPress")
     // 画面が開くとき、行が上から順に少しずつ現れる (スクロールで再表示されたときは出さない)
     val baseDelay = LocalRowDelay.current
@@ -1369,7 +1445,7 @@ private fun PlayerScreen(
         }
         // ジャケット本体は画面の外側 (VitaRoot) が描く。ここでは置き場所だけ確保して位置を伝える
         val slot = Modifier
-            .size(artSize, artSize * 1.3f)
+            .size(artSize, artSize * (if (landscape) 1.3f else 1.2f))
             .onGloballyPositioned { onArtSlot(it.boundsInRoot()) }
         val fadeMod = Modifier.graphicsLayer {
             alpha = ((progress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
@@ -1399,7 +1475,7 @@ private fun PlayerScreen(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 110.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 30.dp, bottom = 110.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {

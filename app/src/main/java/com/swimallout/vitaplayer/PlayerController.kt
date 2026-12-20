@@ -3,6 +3,7 @@ package com.swimallout.vitaplayer
 import android.content.ComponentName
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Bundle
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -35,6 +36,9 @@ fun Song.toMediaItem(): MediaItem =
 /** 再生サービス (PlaybackService) を操作するためのラッパー。 */
 class PlayerController(context: Context) {
 
+    /** 再生リスト(窓)に入っている1曲。v は並びの通し番号で、同じ曲が重複しても区別できる。 */
+    data class Entry(val v: Int, val id: Long)
+
     data class State(
         val mediaId: Long? = null,
         val isPlaying: Boolean = false,
@@ -43,8 +47,9 @@ class PlayerController(context: Context) {
         val durationMs: Long = 0L,
         val hasNext: Boolean = false,
         val hasPrevious: Boolean = false,
-        val prevMediaId: Long? = null,
-        val nextMediaId: Long? = null,
+        val curV: Int = 0,
+        /** 現在の曲の前後 (カバーフロー用)。 */
+        val entries: List<Entry> = emptyList(),
     )
 
     private val appContext = context.applicationContext
@@ -55,7 +60,18 @@ class PlayerController(context: Context) {
     private val pending = mutableListOf<(MediaController) -> Unit>()
     private val future: ListenableFuture<MediaController>
 
+    // 前後 WIN 曲だけを再生リストに入れる。元の並びは source に持つ。
+    private var original: List<Song> = emptyList()
+    private var source: List<Song> = emptyList()
+    private var shuffleOn = false
+    private var shift = 0      // 通し番号 v → source の位置: v + shift
+    private var floorV = 0     // これより前の曲は入れない (最初の曲から始める)
+
     private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            controller?.let { rebalance(it) }
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             publish()
         }
@@ -78,20 +94,56 @@ class PlayerController(context: Context) {
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    private fun virt(item: MediaItem): Int = item.mediaMetadata.extras?.getInt(KEY_V, 0) ?: 0
+
+    private fun itemAt(v: Int): MediaItem {
+        val song = source[Math.floorMod(v + shift, source.size)]
+        val base = song.toMediaItem()
+        val md = base.mediaMetadata.buildUpon().setExtras(Bundle().apply { putInt(KEY_V, v) }).build()
+        return base.buildUpon().setMediaMetadata(md).build()
+    }
+
+    private fun hiOf(cur: Int, repeatAll: Boolean): Int =
+        if (repeatAll) cur + WIN else minOf(source.size - 1 - shift, cur + WIN)
+
+    /** 現在の曲を中心に、前 WIN 曲・後 WIN 曲だけが入るように再生リストを整える。 */
+    private fun rebalance(c: MediaController, repeatAll: Boolean = c.repeatMode == Player.REPEAT_MODE_ALL) {
+        val cnt = c.mediaItemCount
+        val ci = c.currentMediaItemIndex
+        if (cnt == 0 || source.isEmpty() || ci < 0 || ci >= cnt) return
+        val first = virt(c.getMediaItemAt(0))
+        val last = virt(c.getMediaItemAt(cnt - 1))
+        val cur = virt(c.getMediaItemAt(ci))
+        val lo = maxOf(floorV, cur - WIN)
+        val hi = hiOf(cur, repeatAll)
+        if (hi < last) c.removeMediaItems(cnt - (last - hi), cnt)
+        else if (hi > last) c.addMediaItems((last + 1..hi).map { itemAt(it) })
+        if (lo > first) c.removeMediaItems(0, lo - first)
+        else if (lo < first) c.addMediaItems(0, (lo until first).map { itemAt(it) })
+    }
+
     private fun publish() {
         val c = controller ?: return
+        val cnt = c.mediaItemCount
+        val ci = c.currentMediaItemIndex
+        val list = ArrayList<Entry>()
+        if (cnt > 0 && ci in 0 until cnt) {
+            for (i in maxOf(0, ci - 6)..minOf(cnt - 1, ci + 6)) {
+                val it = c.getMediaItemAt(i)
+                val id = it.mediaId.toLongOrNull() ?: continue
+                list += Entry(virt(it), id)
+            }
+        }
         _state.value = State(
             mediaId = c.currentMediaItem?.mediaId?.toLongOrNull(),
             isPlaying = c.isPlaying,
-            shuffle = c.shuffleModeEnabled,
+            shuffle = shuffleOn,
             repeat = c.repeatMode,
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
             hasNext = c.hasNextMediaItem(),
             hasPrevious = c.hasPreviousMediaItem(),
-            prevMediaId = c.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }
-                ?.let { c.getMediaItemAt(it).mediaId.toLongOrNull() },
-            nextMediaId = c.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }
-                ?.let { c.getMediaItemAt(it).mediaId.toLongOrNull() },
+            curV = c.currentMediaItem?.let { virt(it) } ?: 0,
+            entries = list,
         )
     }
 
@@ -102,9 +154,18 @@ class PlayerController(context: Context) {
 
     fun playQueue(songs: List<Song>, index: Int, shuffle: Boolean? = null) {
         if (songs.isEmpty()) return
+        val idx = index.coerceIn(0, songs.lastIndex)
+        original = songs
+        if (shuffle != null) shuffleOn = shuffle
+        source = if (shuffleOn) listOf(songs[idx]) + songs.filterIndexed { i, _ -> i != idx }.shuffled() else songs
+        val cur = if (shuffleOn) 0 else idx
+        shift = 0
+        floorV = cur
         withController { c ->
-            if (shuffle != null) c.shuffleModeEnabled = shuffle
-            c.setMediaItems(songs.map { it.toMediaItem() }, index.coerceIn(0, songs.lastIndex), 0L)
+            c.shuffleModeEnabled = false
+            // 最初の曲: 前0曲・後ろ WIN 曲
+            val hi = hiOf(cur, c.repeatMode == Player.REPEAT_MODE_ALL)
+            c.setMediaItems((cur..hi).map { itemAt(it) }, 0, 0L)
             c.prepare()
             c.play()
         }
@@ -130,14 +191,36 @@ class PlayerController(context: Context) {
 
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
 
-    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    fun toggleShuffle() = withController { c ->
+        val cnt = c.mediaItemCount
+        val ci = c.currentMediaItemIndex
+        if (cnt == 0 || source.isEmpty() || ci !in 0 until cnt) {
+            shuffleOn = !shuffleOn
+            publish()
+            return@withController
+        }
+        val vc = virt(c.getMediaItemAt(ci))
+        val curSong = source[Math.floorMod(vc + shift, source.size)]
+        shuffleOn = !shuffleOn
+        source = if (shuffleOn) listOf(curSong) + original.filter { it.id != curSong.id }.shuffled() else original
+        val pos = if (shuffleOn) 0 else original.indexOfFirst { it.id == curSong.id }.coerceAtLeast(0)
+        shift = pos - vc
+        floorV = vc
+        if (ci + 1 < cnt) c.removeMediaItems(ci + 1, cnt)
+        if (ci > 0) c.removeMediaItems(0, ci)
+        val hi = hiOf(vc, c.repeatMode == Player.REPEAT_MODE_ALL)
+        if (hi > vc) c.addMediaItems((vc + 1..hi).map { itemAt(it) })
+        publish()
+    }
 
-    fun cycleRepeat() = withController {
-        it.repeatMode = when (it.repeatMode) {
+    fun cycleRepeat() = withController { c ->
+        val m = when (c.repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+        c.repeatMode = m
+        rebalance(c, repeatAll = m == Player.REPEAT_MODE_ALL)
     }
 
     fun position(): Long = controller?.currentPosition ?: 0L
@@ -146,5 +229,10 @@ class PlayerController(context: Context) {
         controller?.removeListener(listener)
         MediaController.releaseFuture(future)
         controller = null
+    }
+
+    private companion object {
+        const val WIN = 50
+        const val KEY_V = "v"
     }
 }

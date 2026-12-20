@@ -135,6 +135,8 @@ object ArtLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    fun peek(song: Song, px: Int): Bitmap? = cache.get("${song.albumId}_$px")
+
     suspend fun load(context: Context, song: Song, px: Int): Bitmap? = withContext(Dispatchers.IO) {
         val key = "${song.albumId}_$px"
         cache.get(key)?.let { return@withContext it }
