@@ -29,10 +29,14 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -199,23 +203,35 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
 
     val state by pc.state.collectAsState()
     val stack = remember { mutableStateListOf<Screen>(Screen.Menu) }
-    val screen = stack.last()
     var forward by remember { mutableStateOf(true) }
-    var rowDelay by remember { mutableIntStateOf(300) }
+    var pushDelay by remember { mutableIntStateOf(420) }
+    var popDelay by remember { mutableIntStateOf(0) }
+    var exiting by remember { mutableStateOf(false) }
     var playerRect by remember { mutableStateOf<Rect?>(null) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+    // 戻る途中は、消えていく画面をスタックに残したまま見せる (状態やスクロール位置を保つため)
+    val topIdx = if (exiting) stack.lastIndex - 1 else stack.lastIndex
+    val screen = stack[topIdx]
     fun push(s: Screen) {
+        if (exiting) return
         forward = true
-        rowDelay = if (stack.last() == Screen.Player) 650 else 300
+        pushDelay = if (stack.last() == Screen.Player) 650 else 420
         stack.add(s)
     }
     fun pop() {
-        if (stack.size <= 1) return
+        if (stack.size <= 1 || exiting) return
         forward = false
-        rowDelay = if (stack.last() == Screen.Player) 650 else 300
-        stack.removeAt(stack.lastIndex)
+        val fromPlayer = stack.last() == Screen.Player
+        popDelay = if (fromPlayer) 650 else 0
+        exiting = true
+        scope.launch {
+            delay(if (fromPlayer) 700L else 500L)
+            stack.removeAt(stack.lastIndex)
+            exiting = false
+        }
     }
-    BackHandler(enabled = stack.size > 1) { pop() }
+    BackHandler(enabled = stack.size > 1 && !exiting) { pop() }
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
     val songsLabel = stringResource(R.string.songs)
@@ -224,98 +240,61 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     Box(Modifier.fillMaxSize().background(VitaBrush).onSizeChanged { rootSize = it }) {
         Decor()
         val lib = library
-        CompositionLocalProvider(LocalRowDelay provides rowDelay) {
-            AnimatedContent(
-                targetState = screen,
-                transitionSpec = {
-                    val fromPlayer = initialState == Screen.Player
-                    val delayMs = if (fromPlayer) 650 else 420
-                    val enter = fadeIn(tween(260, delayMs))
-                    val exit = if (fromPlayer) {
-                        // ジャケットが右下へ縮む間は画面を残す
-                        fadeOut(tween(1, delayMillis = 650))
-                    } else {
-                        fadeOut(tween(380))
-                    }
-                    (enter togetherWith exit).using(SizeTransform(clip = false))
-                },
-                label = "screen",
-            ) { s ->
-                val progress = transition.animateFloat(
-                    transitionSpec = {
-                        if (targetState == EnterExitState.Visible) tween(650, 280, FastOutSlowInEasing)
-                        else tween(650, easing = FastOutSlowInEasing)
-                    },
-                    label = "player",
-                ) { if (it == EnterExitState.Visible) 1f else 0f }
-                // 進むとき: いまの画面が左端を軸に奥 (画面の下側) へ約80°倒れ込む。戻るときは逆に起き上がる。
-                val goingForward = forward
-                val fromPlayerNow = rowDelay == 650
-                val rot by transition.animateFloat(
-                    transitionSpec = { tween(480, easing = FastOutSlowInEasing) },
-                    label = "rot",
-                ) { st ->
-                    when (st) {
-                        EnterExitState.PostExit -> if (goingForward && s != Screen.Player) 80f else 0f
-                        EnterExitState.PreEnter -> if (!goingForward && !fromPlayerNow && s != Screen.Player) 80f else 0f
-                        EnterExitState.Visible -> 0f
-                    }
-                }
-                val seen = remember { mutableSetOf<Int>() }
-                CompositionLocalProvider(LocalSeenRows provides seen) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                            rotationY = rot
-                            cameraDistance = 24f * density
-                        }
-                        .statusBarsPadding()
-                ) {
-                    when {
-                        !granted -> PermissionScreen(
-                            onGrant = { launcher.launch(askPerms) },
-                            onSettings = {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                                )
-                            },
-                        )
-                        lib == null -> CenterText(stringResource(R.string.scanning))
-                        lib.songs.isEmpty() -> CenterText(stringResource(R.string.empty))
-                        else -> when (s) {
-                            Screen.Menu -> MenuScreen(
-                                onArtists = { push(Screen.Artists) },
-                                onAlbums = { push(Screen.Albums(null, albumsLabel)) },
-                                onSongs = { push(Screen.Songs(null, null, songsLabel)) },
-                                onShuffleAll = {
-                                    pc.playQueue(lib.allSongs, Random.nextInt(lib.allSongs.size), shuffle = true)
-                                    push(Screen.Player)
+        // 下の画面は、奥へ約80°倒れたまま薄く残る。戻ると逆向きに回って起き上がる
+        for (i in maxOf(0, topIdx - 1)..stack.lastIndex) {
+            val scr = stack[i]
+            key(i to scr) {
+                ScreenLayer(
+                    isTop = i >= topIdx,
+                    leaving = exiting && i == stack.lastIndex,
+                    ghostAlpha = if (screen == Screen.Player) 0f else 0.16f,
+                    mountDelay = if (i == 0) -1 else pushDelay,
+                    popDelay = popDelay,
+                ) { progress ->
+                    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                        when {
+                            !granted -> PermissionScreen(
+                                onGrant = { launcher.launch(askPerms) },
+                                onSettings = {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                    )
                                 },
                             )
-                            Screen.Artists -> ArtistsScreen(lib) { a -> push(Screen.Albums(a.name, a.name)) }
-                            is Screen.Albums -> AlbumsScreen(
-                                lib, s,
-                                onOpenAll = { push(Screen.Songs(s.artist, null, s.title)) },
-                                onOpen = { al -> push(Screen.Songs(s.artist, al.albumId, al.name)) },
-                            )
-                            is Screen.Songs -> {
-                                val list = remember(lib, s) { lib.songsOf(s.artist, s.albumId) }
-                                SongsScreen(s.title, list, state.mediaId, numbered = false) { index ->
-                                    pc.playQueue(list, index)
-                                    push(Screen.Player)
+                            lib == null -> CenterText(stringResource(R.string.scanning))
+                            lib.songs.isEmpty() -> CenterText(stringResource(R.string.empty))
+                            else -> when (scr) {
+                                Screen.Menu -> MenuScreen(
+                                    onArtists = { push(Screen.Artists) },
+                                    onAlbums = { push(Screen.Albums(null, albumsLabel)) },
+                                    onSongs = { push(Screen.Songs(null, null, songsLabel)) },
+                                    onShuffleAll = {
+                                        pc.playQueue(lib.allSongs, Random.nextInt(lib.allSongs.size), shuffle = true)
+                                        push(Screen.Player)
+                                    },
+                                )
+                                Screen.Artists -> ArtistsScreen(lib) { a -> push(Screen.Albums(a.name, a.name)) }
+                                is Screen.Albums -> AlbumsScreen(
+                                    lib, scr,
+                                    onOpenAll = { push(Screen.Songs(scr.artist, null, scr.title)) },
+                                    onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
+                                )
+                                is Screen.Songs -> {
+                                    val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId) }
+                                    SongsScreen(scr.title, list, state.mediaId, numbered = false) { index ->
+                                        pc.playQueue(list, index)
+                                        push(Screen.Player)
+                                    }
                                 }
+                                Screen.Player -> PlayerScreen(
+                                    pc, state, current, progress,
+                                    onEqualizer = { push(Screen.Equalizer) },
+                                    onArtSlot = { playerRect = it },
+                                )
+                                Screen.Equalizer -> EqualizerScreen()
                             }
-                            Screen.Player -> PlayerScreen(
-                                pc, state, current, progress,
-                                onEqualizer = { push(Screen.Equalizer) },
-                                onArtSlot = { playerRect = it },
-                            )
-                            Screen.Equalizer -> EqualizerScreen()
                         }
                     }
-                }
                 }
             }
         }
@@ -346,12 +325,84 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     .then(if (screen != Screen.Player) Modifier.clickable { push(Screen.Player) } else Modifier),
             )
         }
-        if (stack.size > 1) {
+        if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
                 onClick = { pop() },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
         }
+    }
+}
+
+private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+}
+
+/**
+ * 画面1枚ぶんの層。
+ * 一番上 (isTop) は正面向きで不透明。その下に積まれた画面は、左端を軸に約80°奥へ倒れ、うっすら残る。
+ * 戻るときは、倒れていた画面が逆向きに回って起き上がり、上の画面は消えていく。
+ */
+@Composable
+private fun ScreenLayer(
+    isTop: Boolean,
+    leaving: Boolean,
+    ghostAlpha: Float,
+    mountDelay: Int,
+    popDelay: Int,
+    content: @Composable (State<Float>) -> Unit,
+) {
+    val density = LocalDensity.current.density
+    val enter = remember { Animatable(if (mountDelay < 0) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (enter.value < 1f) {
+            delay(mountDelay.toLong())
+            enter.animateTo(1f, tween(260))
+        }
+    }
+    val fadeOutNow = leaving
+    val rot by animateFloatAsState(
+        targetValue = if (isTop) 0f else 80f,
+        animationSpec = tween(480, delayMillis = if (isTop) popDelay else 0, easing = FastOutSlowInEasing),
+        label = "rot",
+    )
+    val layerAlpha by animateFloatAsState(
+        targetValue = when {
+            fadeOutNow -> 0f
+            isTop -> 1f
+            else -> ghostAlpha
+        },
+        animationSpec = tween(
+            durationMillis = if (fadeOutNow) 380 else 480,
+            delayMillis = if (isTop && !fadeOutNow) popDelay else 0,
+        ),
+        label = "alpha",
+    )
+    val progress = animateFloatAsState(
+        targetValue = if (isTop && !leaving) 1f else 0f,
+        animationSpec = if (isTop && !leaving) tween(650, 280, FastOutSlowInEasing) else tween(650, easing = FastOutSlowInEasing),
+        label = "progress",
+    )
+    val seen = remember { mutableSetOf<Int>() }
+    CompositionLocalProvider(
+        LocalRowDelay provides maxOf(mountDelay, 0),
+        LocalSeenRows provides seen,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    rotationY = rot
+                    cameraDistance = 24f * density
+                    alpha = layerAlpha * enter.value
+                }
+                .then(if (!isTop || leaving) Modifier.blockTouches() else Modifier)
+        ) { content(progress) }
     }
 }
 
