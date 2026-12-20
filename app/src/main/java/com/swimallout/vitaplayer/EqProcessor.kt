@@ -17,6 +17,20 @@ object EqState {
     const val PREFS = "eq5"
     const val MAX_DB = 12f
     val freqs = floatArrayOf(60f, 230f, 910f, 3600f, 14000f)
+    const val PRESET_CUSTOM = 5
+
+    // オフ / ヘビー / ポップス / ジャズ / ユニーク
+    private val presets = arrayOf(
+        floatArrayOf(0f, 0f, 0f, 0f, 0f),
+        floatArrayOf(6f, 4f, -1f, 2f, 4f),
+        floatArrayOf(-1f, 2f, 4f, 2f, -1f),
+        floatArrayOf(3f, 2f, -2f, 2f, 4f),
+        floatArrayOf(5f, -2f, -4f, 3f, 6f),
+    )
+
+    @Volatile
+    var preset = 0
+        private set
 
     @Volatile
     var gains = FloatArray(freqs.size)
@@ -29,28 +43,34 @@ object EqState {
         if (loaded) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         gains = FloatArray(freqs.size) { p.getFloat("g$it", 0f).coerceIn(-MAX_DB, MAX_DB) }
+        preset = p.getInt("preset", if (gains.any { it != 0f }) PRESET_CUSTOM else 0)
         loaded = true
         version.incrementAndGet()
+    }
+
+    fun applyPreset(context: Context, index: Int) {
+        gains = presets[index].copyOf()
+        preset = index
+        version.incrementAndGet()
+        save(context)
     }
 
     fun set(index: Int, db: Float) {
         val g = gains.copyOf()
         g[index] = db.coerceIn(-MAX_DB, MAX_DB)
         gains = g
+        preset = PRESET_CUSTOM
         version.incrementAndGet()
     }
 
     fun save(context: Context) {
         val e = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         gains.forEachIndexed { i, v -> e.putFloat("g$i", v) }
+        e.putInt("preset", preset)
         e.apply()
     }
 
-    fun reset(context: Context) {
-        gains = FloatArray(freqs.size)
-        version.incrementAndGet()
-        save(context)
-    }
+    fun reset(context: Context) = applyPreset(context, 0)
 }
 
 /**

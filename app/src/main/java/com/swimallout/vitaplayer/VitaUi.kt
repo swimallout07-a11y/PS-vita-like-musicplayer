@@ -10,7 +10,29 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -124,7 +146,10 @@ sealed interface Screen {
     data class Albums(val artist: String?, val title: String) : Screen
     data class Songs(val artist: String?, val albumId: Long?, val title: String) : Screen
     data object Player : Screen
+    data object Equalizer : Screen
 }
+
+private val LocalRowDelay = compositionLocalOf { 300 }
 
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
@@ -163,7 +188,20 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val state by pc.state.collectAsState()
     val stack = remember { mutableStateListOf<Screen>(Screen.Menu) }
     val screen = stack.last()
-    BackHandler(enabled = stack.size > 1) { stack.removeAt(stack.lastIndex) }
+    var forward by remember { mutableStateOf(true) }
+    var rowDelay by remember { mutableIntStateOf(300) }
+    fun push(s: Screen) {
+        forward = true
+        rowDelay = if (stack.last() == Screen.Player) 650 else 300
+        stack.add(s)
+    }
+    fun pop() {
+        if (stack.size <= 1) return
+        forward = false
+        rowDelay = if (stack.last() == Screen.Player) 650 else 300
+        stack.removeAt(stack.lastIndex)
+    }
+    BackHandler(enabled = stack.size > 1) { pop() }
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
     val songsLabel = stringResource(R.string.songs)
@@ -172,61 +210,95 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     Box(Modifier.fillMaxSize().background(VitaBrush)) {
         Decor()
         val lib = library
-        Crossfade(targetState = screen, label = "screen") { s ->
-            Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                when {
-                    !granted -> PermissionScreen(
-                        onGrant = { launcher.launch(askPerms) },
-                        onSettings = {
-                            ctx.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                            )
-                        },
-                    )
-                    lib == null -> CenterText(stringResource(R.string.scanning))
-                    lib.songs.isEmpty() -> CenterText(stringResource(R.string.empty))
-                    else -> when (s) {
-                        Screen.Menu -> MenuScreen(
-                            onArtists = { stack.add(Screen.Artists) },
-                            onAlbums = { stack.add(Screen.Albums(null, albumsLabel)) },
-                            onSongs = { stack.add(Screen.Songs(null, null, songsLabel)) },
-                            onShuffleAll = {
-                                pc.playQueue(lib.allSongs, Random.nextInt(lib.allSongs.size), shuffle = true)
-                                stack.add(Screen.Player)
+        CompositionLocalProvider(LocalRowDelay provides rowDelay) {
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val fromPlayer = initialState == Screen.Player
+                    val toPlayer = targetState == Screen.Player
+                    val delayMs = if (fromPlayer) 650 else 300
+                    val dir = if (fromPlayer || toPlayer) 0 else if (forward) 1 else -1
+                    val enter = fadeIn(tween(250, delayMs)) +
+                        slideInHorizontally(tween(300, delayMs, FastOutSlowInEasing)) { dir * it / 16 }
+                    val exit = if (fromPlayer) {
+                        // ジャケットが右下へ縮む間は画面を残す
+                        fadeOut(tween(1, delayMillis = 650))
+                    } else {
+                        fadeOut(tween(240)) + slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -dir * it / 16 }
+                    }
+                    (enter togetherWith exit).using(SizeTransform(clip = false))
+                },
+                label = "screen",
+            ) { s ->
+                val progress = transition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) tween(650, 280, FastOutSlowInEasing)
+                        else tween(650, easing = FastOutSlowInEasing)
+                    },
+                    label = "player",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    when {
+                        !granted -> PermissionScreen(
+                            onGrant = { launcher.launch(askPerms) },
+                            onSettings = {
+                                ctx.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                )
                             },
                         )
-                        Screen.Artists -> ArtistsScreen(lib) { a -> stack.add(Screen.Albums(a.name, a.name)) }
-                        is Screen.Albums -> AlbumsScreen(lib, s) { al ->
-                            stack.add(Screen.Songs(s.artist, al.albumId, al.name))
-                        }
-                        is Screen.Songs -> {
-                            val list = remember(lib, s) { lib.songsOf(s.artist, s.albumId) }
-                            SongsScreen(s.title, list, state.mediaId) { index ->
-                                pc.playQueue(list, index)
-                                stack.add(Screen.Player)
+                        lib == null -> CenterText(stringResource(R.string.scanning))
+                        lib.songs.isEmpty() -> CenterText(stringResource(R.string.empty))
+                        else -> when (s) {
+                            Screen.Menu -> MenuScreen(
+                                onArtists = { push(Screen.Artists) },
+                                onAlbums = { push(Screen.Albums(null, albumsLabel)) },
+                                onSongs = { push(Screen.Songs(null, null, songsLabel)) },
+                                onShuffleAll = {
+                                    pc.playQueue(lib.allSongs, Random.nextInt(lib.allSongs.size), shuffle = true)
+                                    push(Screen.Player)
+                                },
+                            )
+                            Screen.Artists -> ArtistsScreen(lib) { a -> push(Screen.Albums(a.name, a.name)) }
+                            is Screen.Albums -> AlbumsScreen(
+                                lib, s,
+                                onOpenAll = { push(Screen.Songs(s.artist, null, s.title)) },
+                                onOpen = { al -> push(Screen.Songs(s.artist, al.albumId, al.name)) },
+                            )
+                            is Screen.Songs -> {
+                                val list = remember(lib, s) { lib.songsOf(s.artist, s.albumId) }
+                                SongsScreen(s.title, list, state.mediaId, numbered = s.albumId != null) { index ->
+                                    pc.playQueue(list, index)
+                                    push(Screen.Player)
+                                }
                             }
+                            Screen.Player -> PlayerScreen(pc, state, current, progress, onEqualizer = { push(Screen.Equalizer) })
+                            Screen.Equalizer -> EqualizerScreen()
                         }
-                        Screen.Player -> PlayerScreen(pc, state, current)
                     }
                 }
             }
         }
 
-        if (current != null && screen != Screen.Player) {
+        AnimatedVisibility(
+            visible = current != null && screen != Screen.Player,
+            enter = fadeIn(tween(200, delayMillis = 650)),
+            exit = fadeOut(tween(80)),
+            modifier = Modifier.align(Alignment.BottomEnd),
+        ) {
             // 再生中ジャケット (右下・反射つき)
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 18.dp, bottom = 10.dp)
-                    .clickable { stack.add(Screen.Player) },
+                    .clickable { push(Screen.Player) },
             ) {
                 ArtWithReflection(current, side = 72.dp, px = 240, tilt = 14f)
             }
         }
         if (stack.size > 1) {
             BackButton(
-                onClick = { stack.removeAt(stack.lastIndex) },
+                onClick = { pop() },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
         }
@@ -396,10 +468,11 @@ private fun ArtWithReflection(
     px: Int = 640,
     tilt: Float = 12f,
     reflection: Float = 0.3f,
+    modifier: Modifier = Modifier,
 ) {
     val bmp = rememberArt(song, px)
     Column(
-        Modifier.graphicsLayer {
+        modifier.graphicsLayer {
             rotationY = tilt
             cameraDistance = 14f * density
         }
@@ -432,13 +505,29 @@ private fun VitaRow(
     title: String,
     subtitle: String?,
     highlighted: Boolean = false,
+    index: Int = 99,
+    leadingSize: Dp = 56.dp,
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val lit = highlighted || pressed
-    Column {
+    // 画面が開くとき、行が上から順に少しずつ現れる
+    val baseDelay = LocalRowDelay.current
+    val appear = remember { Animatable(if (index < 12) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (appear.value < 1f) {
+            delay(baseDelay + index * 45L)
+            appear.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+        }
+    }
+    Column(
+        Modifier.graphicsLayer {
+            alpha = appear.value
+            translationY = (1f - appear.value) * 16.dp.toPx()
+        }
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -452,7 +541,7 @@ private fun VitaRow(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { leading() }
+            Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -500,10 +589,10 @@ private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onShuffleAll: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.music))
-        VitaRow(stringResource(R.string.artists), null, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
-        VitaRow(stringResource(R.string.albums), null, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
-        VitaRow(stringResource(R.string.songs), null, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
-        VitaRow(stringResource(R.string.shuffle_all), null, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
+        VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
+        VitaRow(stringResource(R.string.albums), null, index = 1, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
+        VitaRow(stringResource(R.string.songs), null, index = 2, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
+        VitaRow(stringResource(R.string.shuffle_all), null, index = 3, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
     }
 }
 
@@ -517,8 +606,9 @@ private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.artists))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
-            items(lib.artists, key = { it.name }) { a ->
+            itemsIndexed(lib.artists, key = { _, it -> it.name }) { i, a ->
                 VitaRow(
+                    index = i,
                     title = a.name,
                     subtitle = stringResource(R.string.count_album_song, a.albumCount, a.songCount),
                     onClick = { onOpen(a) },
@@ -529,15 +619,26 @@ private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
 }
 
 @Composable
-private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpen: (AlbumItem) -> Unit) {
+private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpenAll: () -> Unit, onOpen: (AlbumItem) -> Unit) {
     val albums = remember(lib, screen) {
         if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist)
     }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
-            items(albums, key = { it.albumId }) { al ->
+            if (screen.artist != null) {
+                item(key = "all") {
+                    VitaRow(
+                        index = 0,
+                        title = stringResource(R.string.all),
+                        subtitle = null,
+                        onClick = onOpenAll,
+                    ) { LeafPlaceholder() }
+                }
+            }
+            itemsIndexed(albums, key = { _, it -> it.albumId }) { i, al ->
                 VitaRow(
+                    index = i + 1,
                     title = al.name,
                     subtitle = al.artist + "  " + stringResource(R.string.count_song, al.songCount),
                     onClick = { onOpen(al) },
@@ -548,19 +649,57 @@ private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpen: (AlbumItem
 }
 
 @Composable
-private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, onPlay: (Int) -> Unit) {
+private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, numbered: Boolean, onPlay: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(title)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             itemsIndexed(songs, key = { _, s -> s.id }) { index, s ->
                 VitaRow(
+                    index = index,
                     title = s.title,
-                    subtitle = s.artist + " / " + s.album,
+                    subtitle = s.artist + (if (numbered) "" else " / " + s.album),
                     highlighted = s.id == playingId,
                     onClick = { onPlay(index) },
-                ) { Art(s, 160, Modifier.size(56.dp)) }
+                ) {
+                    if (numbered) NumberBadge(if (s.trackNo > 0) s.trackNo else index + 1)
+                    else Art(s, 160, Modifier.size(56.dp))
+                }
             }
         }
+    }
+}
+
+/** 曲一覧の丸い番号 (本家と同じ、ぼんやり光る円)。 */
+@Composable
+private fun NumberBadge(n: Int) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x26FFFFFF)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(n.toString(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** ジャケットが無いときの、白い半透明の音符シルエット。 */
+@Composable
+private fun LeafPlaceholder() {
+    Canvas(Modifier.size(44.dp)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.28f, h * 0.0f)
+            lineTo(w * 0.52f, h * 0.0f)
+            cubicTo(w * 0.52f, h * 0.30f, w * 0.80f, h * 0.38f, w * 0.94f, h * 0.46f)
+            lineTo(w * 0.94f, h * 0.60f)
+            cubicTo(w * 0.80f, h * 0.55f, w * 0.52f, h * 0.50f, w * 0.52f, h * 0.76f)
+            cubicTo(w * 0.52f, h * 0.98f, w * 0.30f, h * 1.0f, w * 0.14f, h * 0.90f)
+            cubicTo(w * 0.0f, h * 0.80f, w * 0.06f, h * 0.55f, w * 0.28f, h * 0.55f)
+            close()
+        }
+        drawPath(path, Color(0x66FFFFFF))
     }
 }
 
@@ -666,8 +805,8 @@ private fun VitaSeekBar(
                 }
             }
     ) {
-        val r = 11.dp.toPx()
-        val trackH = 6.dp.toPx()
+        val r = 7.dp.toPx()
+        val trackH = 2.5.dp.toPx()
         val cy = size.height / 2f
         val top = cy - trackH / 2f
         val x = r + fraction.coerceIn(0f, 1f) * (size.width - 2f * r)
@@ -688,7 +827,9 @@ private fun VitaSeekBar(
             cornerRadius = pill,
         )
         // つまみ (光る玉)
-        drawCircle(Color(0x55000000), radius = r + 1.dp.toPx(), center = Offset(x, cy + 1.5.dp.toPx()))
+        // つまみのまわりの淡い光
+        drawCircle(Color(0x55D8FF70), radius = r * 1.7f, center = Offset(x, cy))
+        drawCircle(Color(0x44000000), radius = r + 0.5.dp.toPx(), center = Offset(x, cy + 1.dp.toPx()))
         drawCircle(
             Brush.radialGradient(
                 listOf(Color(0xFFF4FFB4), Color(0xFFB6E23C), Color(0xFF6E9E1C)),
@@ -712,13 +853,18 @@ private fun fmt(ms: Long): String {
     return String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, song: Song?) {
+private fun PlayerScreen(
+    pc: PlayerController,
+    state: PlayerController.State,
+    song: Song?,
+    progress: State<Float>,
+    onEqualizer: () -> Unit,
+) {
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    var showEq by remember { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
         while (true) {
             if (!dragging) pos = pc.position()
@@ -737,7 +883,10 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
     val info: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Text(song.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                song.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, velocity = 40.dp),
+            )
             Text(song.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -777,7 +926,7 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
 
     val extras: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ExtraButton(Icons.Filled.GraphicEq, R.string.equalizer, false) { showEq = true }
+            ExtraButton(Icons.Filled.GraphicEq, R.string.equalizer, false) { onEqualizer() }
             ExtraButton(Icons.Filled.Shuffle, R.string.shuffle, state.shuffle) { pc.toggleShuffle() }
             ExtraButton(
                 if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
@@ -787,12 +936,40 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
         }
     }
 
+    val density = LocalDensity.current
+    val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
-        if (landscape) {
+        val topPad = 12.dp
+        val artSize = if (landscape) {
             // ジャケットの下端が戻るボタン (左下) に重ならないよう、下に 76dp の余白を残す
-            val topPad = 12.dp
-            val artSize = maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
+            maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
+        } else {
+            minOf(maxWidth * 0.68f, maxHeight * 0.32f)
+        }
+        // ジャケットの現在地と、一覧画面で右下に出る小さなジャケットの位置
+        val cx = if (landscape) 28.dp + artSize / 2 else maxWidth / 2
+        val cy = (if (landscape) topPad else 8.dp) + artSize / 2
+        val thumb = 72.dp
+        val tx = maxWidth - 18.dp - thumb / 2
+        val ty = maxHeight - navBottom - 10.dp - (thumb * 1.3f) + thumb / 2
+        val shrink = thumb / artSize
+
+        val artMod = Modifier.graphicsLayer {
+            val p = progress.value
+            translationX = (tx - cx).toPx() * (1f - p)
+            translationY = (ty - cy).toPx() * (1f - p)
+            val sc = shrink + (1f - shrink) * p
+            scaleX = sc
+            scaleY = sc
+            alpha = (p * 5f).coerceIn(0f, 1f)
+        }
+        val fadeMod = Modifier.graphicsLayer {
+            alpha = ((progress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        }
+
+        if (landscape) {
             Row(
                 Modifier
                     .fillMaxSize()
@@ -800,9 +977,9 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
-                ArtWithReflection(song, artSize)
+                ArtWithReflection(song, artSize, modifier = artMod)
                 Column(
-                    Modifier.weight(1f).fillMaxHeight(),
+                    Modifier.weight(1f).fillMaxHeight().then(fadeMod),
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
                     info()
@@ -812,7 +989,6 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 }
             }
         } else {
-            val artSize = minOf(maxWidth * 0.68f, maxHeight * 0.32f)
             Column(
                 Modifier
                     .fillMaxSize()
@@ -821,16 +997,56 @@ private fun PlayerScreen(pc: PlayerController, state: PlayerController.State, so
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ArtWithReflection(song, artSize)
-                info()
-                seek()
-                controls()
-                extras()
+                ArtWithReflection(song, artSize, modifier = artMod)
+                Column(fadeMod, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    info()
+                    seek()
+                    controls()
+                    extras()
+                }
             }
         }
     }
+}
 
-    if (showEq) EqualizerDialog(onDismiss = { showEq = false })
+/** 本家のイコライザー: プリセットの一覧 (選択中にチェック)。 */
+@Composable
+private fun EqualizerScreen() {
+    val ctx = LocalContext.current
+    remember { EqState.load(ctx) }
+    var selected by remember { mutableIntStateOf(EqState.preset) }
+    var showCustom by remember { mutableStateOf(false) }
+    val names = listOf(
+        R.string.eq_off, R.string.eq_heavy, R.string.eq_pops, R.string.eq_jazz, R.string.eq_unique, R.string.eq_custom,
+    )
+    Column(Modifier.fillMaxSize()) {
+        Header(stringResource(R.string.equalizer))
+        names.forEachIndexed { i, res ->
+            VitaRow(
+                index = i,
+                leadingSize = 28.dp,
+                title = stringResource(res),
+                subtitle = null,
+                highlighted = i == selected,
+                onClick = {
+                    if (i == EqState.PRESET_CUSTOM) {
+                        showCustom = true
+                    } else {
+                        EqState.applyPreset(ctx, i)
+                        selected = i
+                    }
+                },
+            ) {
+                if (i == selected) Text("✓", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    if (showCustom) {
+        EqualizerDialog(onDismiss = {
+            showCustom = false
+            selected = EqState.preset
+        })
+    }
 }
 
 @Composable

@@ -23,4 +23,11 @@
     <string name="play_error">この曲は再生できません</string>
     <string name="reset">リセット</string>
     <string name="channel_playback">再生中</string>
+    <string name="all">すべて</string>
+    <string name="eq_off">オフ</string>
+    <string name="eq_heavy">ヘビー</string>
+    <string name="eq_pops">ポップス</string>
+    <string name="eq_jazz">ジャズ</string>
+    <string name="eq_unique">ユニーク</string>
+    <string name="eq_custom">カスタム</string>
 </resources>
