@@ -485,8 +485,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         sg,
                         side = with(density) { sidePx.toDp() },
                         px = 480,
-                        tilt = tilt,
-                        rotZ = if (isCur) UiSettings.thumbAngle * (1f - p) else 0f,
+                        tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) else 0f),
+                        rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
@@ -1921,7 +1921,7 @@ private fun SettingsScreen(pc: PlayerController) {
             SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
                 UiSettings.fling = it; UiSettings.save()
             }
-            SettingSlider("最小化したジャケットの角度", UiSettings.thumbAngle, 0f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
+            SettingSlider("最小化したジャケットの角度 (Y軸まわり)", UiSettings.thumbAngle, 0f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
 
