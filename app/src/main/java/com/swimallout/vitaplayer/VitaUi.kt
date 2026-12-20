@@ -11,7 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.SizeTransform
@@ -33,6 +33,17 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.drawOutline
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -150,6 +161,7 @@ sealed interface Screen {
 }
 
 private val LocalRowDelay = compositionLocalOf { 300 }
+private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
@@ -190,6 +202,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val screen = stack.last()
     var forward by remember { mutableStateOf(true) }
     var rowDelay by remember { mutableIntStateOf(300) }
+    var playerRect by remember { mutableStateOf<Rect?>(null) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     fun push(s: Screen) {
         forward = true
         rowDelay = if (stack.last() == Screen.Player) 650 else 300
@@ -207,7 +221,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val songsLabel = stringResource(R.string.songs)
     val albumsLabel = stringResource(R.string.albums)
 
-    Box(Modifier.fillMaxSize().background(VitaBrush)) {
+    Box(Modifier.fillMaxSize().background(VitaBrush).onSizeChanged { rootSize = it }) {
         Decor()
         val lib = library
         CompositionLocalProvider(LocalRowDelay provides rowDelay) {
@@ -215,16 +229,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 targetState = screen,
                 transitionSpec = {
                     val fromPlayer = initialState == Screen.Player
-                    val toPlayer = targetState == Screen.Player
-                    val delayMs = if (fromPlayer) 650 else 300
-                    val dir = if (fromPlayer || toPlayer) 0 else if (forward) 1 else -1
-                    val enter = fadeIn(tween(250, delayMs)) +
-                        slideInHorizontally(tween(300, delayMs, FastOutSlowInEasing)) { dir * it / 16 }
+                    val delayMs = if (fromPlayer) 650 else 420
+                    val enter = fadeIn(tween(260, delayMs))
                     val exit = if (fromPlayer) {
                         // ジャケットが右下へ縮む間は画面を残す
                         fadeOut(tween(1, delayMillis = 650))
                     } else {
-                        fadeOut(tween(240)) + slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -dir * it / 16 }
+                        fadeOut(tween(380))
                     }
                     (enter togetherWith exit).using(SizeTransform(clip = false))
                 },
@@ -237,7 +248,31 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     },
                     label = "player",
                 ) { if (it == EnterExitState.Visible) 1f else 0f }
-                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                // 進むとき: いまの画面が左端を軸に奥 (画面の下側) へ約80°倒れ込む。戻るときは逆に起き上がる。
+                val goingForward = forward
+                val fromPlayerNow = rowDelay == 650
+                val rot by transition.animateFloat(
+                    transitionSpec = { tween(480, easing = FastOutSlowInEasing) },
+                    label = "rot",
+                ) { st ->
+                    when (st) {
+                        EnterExitState.PostExit -> if (goingForward && s != Screen.Player) 80f else 0f
+                        EnterExitState.PreEnter -> if (!goingForward && !fromPlayerNow && s != Screen.Player) 80f else 0f
+                        EnterExitState.Visible -> 0f
+                    }
+                }
+                val seen = remember { mutableSetOf<Int>() }
+                CompositionLocalProvider(LocalSeenRows provides seen) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            rotationY = rot
+                            cameraDistance = 24f * density
+                        }
+                        .statusBarsPadding()
+                ) {
                     when {
                         !granted -> PermissionScreen(
                             onGrant = { launcher.launch(askPerms) },
@@ -267,34 +302,49 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             )
                             is Screen.Songs -> {
                                 val list = remember(lib, s) { lib.songsOf(s.artist, s.albumId) }
-                                SongsScreen(s.title, list, state.mediaId, numbered = s.albumId != null) { index ->
+                                SongsScreen(s.title, list, state.mediaId, numbered = false) { index ->
                                     pc.playQueue(list, index)
                                     push(Screen.Player)
                                 }
                             }
-                            Screen.Player -> PlayerScreen(pc, state, current, progress, onEqualizer = { push(Screen.Equalizer) })
+                            Screen.Player -> PlayerScreen(
+                                pc, state, current, progress,
+                                onEqualizer = { push(Screen.Equalizer) },
+                                onArtSlot = { playerRect = it },
+                            )
                             Screen.Equalizer -> EqualizerScreen()
                         }
                     }
                 }
+                }
             }
         }
 
-        AnimatedVisibility(
-            visible = current != null && screen != Screen.Player,
-            enter = fadeIn(tween(200, delayMillis = 650)),
-            exit = fadeOut(tween(80)),
-            modifier = Modifier.align(Alignment.BottomEnd),
-        ) {
-            // 再生中ジャケット (右下・反射つき)
-            Box(
-                Modifier
-                    .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 10.dp)
-                    .clickable { push(Screen.Player) },
-            ) {
-                ArtWithReflection(current, side = 72.dp, px = 240, tilt = 14f)
-            }
+        // ジャケットは1つだけ。一覧では右下の小さな姿、再生画面では大きな姿に、途切れず移動する
+        val density = LocalDensity.current
+        val navB = WindowInsets.navigationBars.getBottom(density)
+        if (current != null && granted && rootSize != IntSize.Zero) {
+            val thumbW = with(density) { 72.dp.toPx() }
+            val thumbH = thumbW * 1.3f
+            val thumbX = rootSize.width - with(density) { 18.dp.toPx() } - thumbW
+            val thumbY = rootSize.height - navB - with(density) { 10.dp.toPx() } - thumbH
+            val toBig = screen == Screen.Player && playerRect != null
+            val p by animateFloatAsState(
+                targetValue = if (toBig) 1f else 0f,
+                animationSpec = if (toBig) tween(650, 280, FastOutSlowInEasing) else tween(650, easing = FastOutSlowInEasing),
+                label = "art",
+            )
+            val pr = playerRect ?: Rect(thumbX, thumbY, thumbX + thumbW, thumbY + thumbH)
+            val w = lerp(thumbW, pr.width, p)
+            ArtWithReflection(
+                current,
+                side = with(density) { w.toDp() },
+                px = 480,
+                tilt = lerp(14f, 12f, p),
+                modifier = Modifier
+                    .offset { IntOffset(lerp(thumbX, pr.left, p).roundToInt(), lerp(thumbY, pr.top, p).roundToInt()) }
+                    .then(if (screen != Screen.Player) Modifier.clickable { push(Screen.Player) } else Modifier),
+            )
         }
         if (stack.size > 1) {
             BackButton(
@@ -460,6 +510,27 @@ fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/** 押している間、白いハイライトが全面に入る (離すとふわっと消える)。 */
+@Composable
+private fun Modifier.vitaPress(shape: Shape, strength: Float = 0.5f, onClick: () -> Unit): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val a by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 30 else 320), label = "press")
+    return this
+        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .drawWithContent {
+            drawContent()
+            if (a > 0.01f) {
+                drawOutline(
+                    shape.createOutline(size, layoutDirection, this),
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = strength * a), Color.White.copy(alpha = strength * 0.5f * a))
+                    ),
+                )
+            }
+        }
+}
+
 /** 傾けたジャケット + 下にぼんやり消えていく反射 (本家の再生画面と同じ見た目)。 */
 @Composable
 private fun ArtWithReflection(
@@ -512,10 +583,12 @@ private fun VitaRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val lit = highlighted || pressed
-    // 画面が開くとき、行が上から順に少しずつ現れる
+    val pressAlpha by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 30 else 320), label = "rowPress")
+    // 画面が開くとき、行が上から順に少しずつ現れる (スクロールで再表示されたときは出さない)
     val baseDelay = LocalRowDelay.current
-    val appear = remember { Animatable(if (index < 12) 0f else 1f) }
+    val seen = LocalSeenRows.current
+    val firstTime = remember { index < 12 && seen.add(index) }
+    val appear = remember { Animatable(if (firstTime) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (appear.value < 1f) {
             delay(baseDelay + index * 45L)
@@ -532,11 +605,15 @@ private fun VitaRow(
             Modifier
                 .fillMaxWidth()
                 .height(72.dp)
-                .then(
-                    if (lit) Modifier.background(
-                        Brush.verticalGradient(listOf(Color(0x70FFFFFF), Color(0x1AFFFFFF), Color(0x3CFFFFFF)))
-                    ) else Modifier
-                )
+                .drawBehind {
+                    val a = maxOf(pressAlpha, if (highlighted) 1f else 0f)
+                    if (a > 0.01f) {
+                        drawRect(
+                            Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x26FFFFFF), Color(0x4DFFFFFF))),
+                            alpha = a,
+                        )
+                    }
+                }
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -561,8 +638,7 @@ private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .offset(x = (-26).dp, y = 20.dp)
             .size(92.dp)
             .glassCircle()
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .vitaPress(CircleShape, 0.5f, onClick),
     ) {
         Canvas(Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(34.dp)) {
             val w = size.width
@@ -745,13 +821,11 @@ private fun TransportIcon(kind: Transport) {
 
 @Composable
 private fun GlossButton(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier
             .height(54.dp)
-            .glass(13.dp, pressed)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .glass(13.dp)
+            .vitaPress(RoundedCornerShape(13.dp), 0.5f, onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -760,7 +834,7 @@ private fun GlossButton(modifier: Modifier, onClick: () -> Unit, content: @Compo
 private fun ExtraButton(icon: ImageVector, labelRes: Int, active: Boolean, onClick: () -> Unit) {
     val tint = if (active) Lime else Color.White
     Column(
-        Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        Modifier.vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
@@ -861,6 +935,7 @@ private fun PlayerScreen(
     song: Song?,
     progress: State<Float>,
     onEqualizer: () -> Unit,
+    onArtSlot: (Rect) -> Unit,
 ) {
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
@@ -936,9 +1011,6 @@ private fun PlayerScreen(
         }
     }
 
-    val density = LocalDensity.current
-    val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
-
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         val topPad = 12.dp
@@ -948,23 +1020,10 @@ private fun PlayerScreen(
         } else {
             minOf(maxWidth * 0.68f, maxHeight * 0.32f)
         }
-        // ジャケットの現在地と、一覧画面で右下に出る小さなジャケットの位置
-        val cx = if (landscape) 28.dp + artSize / 2 else maxWidth / 2
-        val cy = (if (landscape) topPad else 8.dp) + artSize / 2
-        val thumb = 72.dp
-        val tx = maxWidth - 18.dp - thumb / 2
-        val ty = maxHeight - navBottom - 10.dp - (thumb * 1.3f) + thumb / 2
-        val shrink = thumb / artSize
-
-        val artMod = Modifier.graphicsLayer {
-            val p = progress.value
-            translationX = (tx - cx).toPx() * (1f - p)
-            translationY = (ty - cy).toPx() * (1f - p)
-            val sc = shrink + (1f - shrink) * p
-            scaleX = sc
-            scaleY = sc
-            alpha = (p * 5f).coerceIn(0f, 1f)
-        }
+        // ジャケット本体は画面の外側 (VitaRoot) が描く。ここでは置き場所だけ確保して位置を伝える
+        val slot = Modifier
+            .size(artSize, artSize * 1.3f)
+            .onGloballyPositioned { onArtSlot(it.boundsInRoot()) }
         val fadeMod = Modifier.graphicsLayer {
             alpha = ((progress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
         }
@@ -977,7 +1036,7 @@ private fun PlayerScreen(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
-                ArtWithReflection(song, artSize, modifier = artMod)
+                Spacer(slot)
                 Column(
                     Modifier.weight(1f).fillMaxHeight().then(fadeMod),
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
@@ -997,7 +1056,7 @@ private fun PlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ArtWithReflection(song, artSize, modifier = artMod)
+                Spacer(slot)
                 Column(fadeMod, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     info()
                     seek()
