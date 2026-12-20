@@ -1,6 +1,8 @@
 package com.swimallout.vitaplayer
 
 import android.content.ComponentName
+import android.content.ContentUris
+import android.net.Uri
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -23,6 +25,9 @@ fun Song.toMediaItem(): MediaItem =
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
+                .setArtworkUri(
+                    ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+                )
                 .build()
         )
         .build()

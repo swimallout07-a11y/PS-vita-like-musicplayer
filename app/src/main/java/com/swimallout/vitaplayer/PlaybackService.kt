@@ -1,5 +1,6 @@
 package com.swimallout.vitaplayer
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -11,8 +12,12 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 
 class PlaybackService : MediaSessionService() {
 
@@ -59,7 +64,39 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        session = MediaSession.Builder(this, player).build()
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+
+        // Galaxy の Now Bar / ライブ通知に出るよう、メディア通知を整える
+        val base = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelName(R.string.channel_playback)
+            .build()
+            .also { it.setSmallIcon(R.drawable.ic_stat_note) }
+        setMediaNotificationProvider(
+            object : MediaNotification.Provider {
+                override fun createNotification(
+                    mediaSession: MediaSession,
+                    customLayout: ImmutableList<CommandButton>,
+                    actionFactory: MediaNotification.ActionFactory,
+                    onNotificationChangedCallback: MediaNotification.Provider.Callback,
+                ): MediaNotification {
+                    val n = base.createNotification(mediaSession, customLayout, actionFactory, onNotificationChangedCallback)
+                    // Android 16 以降の「ライブ通知 (昇格された継続通知)」を要求
+                    n.notification.extras.putBoolean("android.requestPromotedOngoing", true)
+                    return n
+                }
+
+                override fun handleCustomCommand(
+                    session: MediaSession,
+                    action: String,
+                    extras: android.os.Bundle,
+                ): Boolean = base.handleCustomCommand(session, action, extras)
+            }
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
