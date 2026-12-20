@@ -32,6 +32,11 @@ object UiSettings {
     var restartOnPrev by mutableStateOf(true)
     var thumbAngle by mutableFloatStateOf(25f)
 
+    // 動く背景
+    var bgAnim by mutableStateOf(true)
+    var bgSpeed by mutableFloatStateOf(1f)
+    var bgBright by mutableFloatStateOf(1f)
+
     val tintColor get() = Color(tint)
     val glowColor get() = Color(glow)
 
@@ -51,6 +56,9 @@ object UiSettings {
         fling = p.getFloat("fling", fling)
         restartOnPrev = p.getBoolean("restartOnPrev", restartOnPrev)
         thumbAngle = p.getFloat("thumbAngle", thumbAngle)
+        bgAnim = p.getBoolean("bgAnim", bgAnim)
+        bgSpeed = p.getFloat("bgSpeed", bgSpeed)
+        bgBright = p.getFloat("bgBright", bgBright)
     }
 
     fun save() {
@@ -59,6 +67,7 @@ object UiSettings {
             ?.putBoolean("border", border)?.putInt("tint", tint)?.putInt("glow", glow)
             ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
             ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)
+            ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)
             ?.apply()
     }
 
@@ -102,8 +111,8 @@ object PlaylistStore {
         ctx.getSharedPreferences("playlists", Context.MODE_PRIVATE).edit().putString("json", arr.toString()).apply()
     }
 
-    fun create(ctx: Context, name: String, firstSong: Long? = null): Playlist {
-        val p = Playlist(System.currentTimeMillis(), name.trim().ifBlank { "プレイリスト" }, listOfNotNull(firstSong))
+    fun create(ctx: Context, name: String, songIds: List<Long> = emptyList()): Playlist {
+        val p = Playlist(System.currentTimeMillis(), name.trim().ifBlank { "プレイリスト" }, songIds)
         lists += p
         save(ctx)
         return p
@@ -118,7 +127,7 @@ object PlaylistStore {
     }
 
     fun rename(ctx: Context, id: Long, name: String) = update(ctx, id) { it.copy(name = name.trim().ifBlank { it.name }) }
-    fun add(ctx: Context, id: Long, songId: Long) = update(ctx, id) { it.copy(songIds = it.songIds + songId) }
+    fun addAll(ctx: Context, id: Long, ids: List<Long>) = update(ctx, id) { it.copy(songIds = it.songIds + ids) }
     fun removeSong(ctx: Context, id: Long, index: Int) = update(ctx, id) {
         it.copy(songIds = it.songIds.filterIndexed { i, _ -> i != index })
     }

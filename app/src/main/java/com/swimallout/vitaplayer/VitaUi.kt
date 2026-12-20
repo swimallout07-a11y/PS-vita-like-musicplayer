@@ -39,6 +39,7 @@ import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.widthIn
 import kotlin.math.sin
 import kotlin.math.cos
 import androidx.compose.animation.core.LinearEasing
@@ -342,8 +343,47 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
     }
-    fun showAdd(song: Song) {
-        dialogContent = { dismiss -> AddToPlaylistDialog(song, dismiss) }
+    fun showMenu(opts: List<Pair<String, () -> Unit>>) {
+        dialogContent = { dismiss -> VitaMenu(opts, dismiss) }
+    }
+    fun addToPlaylist(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val ids = songs.map { it.id }
+        val opts = buildList<Pair<String, () -> Unit>> {
+            add("新しいプレイリスト" to {
+                dialogContent = { d ->
+                    NameDialog("新しいプレイリスト", "", d) {
+                        PlaylistStore.create(ctx, it, ids)
+                        android.widget.Toast.makeText(ctx, "プレイリストに追加しました", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+            for (pl in PlaylistStore.lists) {
+                add(pl.name to {
+                    PlaylistStore.addAll(ctx, pl.id, ids)
+                    android.widget.Toast.makeText(ctx, "「${pl.name}」に追加しました", android.widget.Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+        showMenu(opts)
+    }
+    fun showAdd(song: Song) = addToPlaylist(listOf(song))
+    /** アーティスト・アルバム・プレイリストなど、まとまりを長押ししたときのメニュー。 */
+    fun groupMenu(songs: List<Song>, extra: List<Pair<String, () -> Unit>> = emptyList()) {
+        if (songs.isEmpty()) return
+        showMenu(
+            listOf<Pair<String, () -> Unit>>(
+                "再生" to {
+                    pc.playQueue(songs, 0, false)
+                    push(Screen.Player)
+                },
+                "シャッフル再生" to {
+                    pc.playQueue(songs, kotlin.random.Random.nextInt(songs.size), true)
+                    push(Screen.Player)
+                },
+                "プレイリストに追加" to { addToPlaylist(songs) },
+            ) + extra
+        )
     }
     val rootView = LocalView.current
     SideEffect { rootView.keepScreenOn = UiSettings.keepOn && screen == Screen.Player }
@@ -396,10 +436,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         push(Screen.Player)
                                     },
                                 )
-                                Screen.Artists -> ArtistsScreen(lib) { a -> push(Screen.Albums(a.name, a.name)) }
+                                Screen.Artists -> ArtistsScreen(
+                                    lib,
+                                    onLong = { a -> groupMenu(lib.songsOf(a.name, null)) },
+                                ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
-                                    onOpenAll = { push(Screen.Songs(scr.artist, null, scr.title)) },
+                                    onLong = { al -> groupMenu(lib.songsOf(null, al.albumId)) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 is Screen.Songs -> {
@@ -428,23 +471,17 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         }
                                     },
                                     onLong = { pl ->
-                                        dialogContent = { dismiss ->
-                                            ChoiceDialog(
-                                                pl.name,
-                                                listOf(
-                                                    "名前を変更" to {
-                                                        dialogContent = { d2 ->
-                                                            NameDialog("名前を変更", pl.name, d2) { PlaylistStore.rename(ctx, pl.id, it) }
-                                                        }
-                                                    },
-                                                    "削除" to {
-                                                        PlaylistStore.delete(ctx, pl.id)
-                                                        dismiss()
-                                                    },
-                                                ),
-                                                dismiss,
-                                            )
-                                        }
+                                        groupMenu(
+                                            pl.songIds.mapNotNull { lib.byId[it] },
+                                            listOf(
+                                                "名前を変更" to {
+                                                    dialogContent = { d2 ->
+                                                        NameDialog("名前を変更", pl.name, d2) { PlaylistStore.rename(ctx, pl.id, it) }
+                                                    }
+                                                },
+                                                "削除" to { PlaylistStore.delete(ctx, pl.id) },
+                                            ),
+                                        )
                                     },
                                 )
                                 is Screen.PlaylistSongs -> {
@@ -456,16 +493,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         scr.title, pairs.map { it.second }, state.mediaId, numbered = false,
                                         onLong = { idx ->
                                             val (orig, sg) = pairs[idx]
-                                            dialogContent = { dismiss ->
-                                                ChoiceDialog(
-                                                    sg.title,
-                                                    listOf("プレイリストから外す" to {
-                                                        PlaylistStore.removeSong(ctx, scr.id, orig)
-                                                        dismiss()
-                                                    }),
-                                                    dismiss,
-                                                )
-                                            }
+                                            showMenu(
+                                                listOf("プレイリストから外す" to { PlaylistStore.removeSong(ctx, scr.id, orig) })
+                                            )
                                         },
                                     ) { index ->
                                         pc.playQueue(pairs.map { it.second }, index)
@@ -985,15 +1015,13 @@ private fun Modifier.liquidButton(backdrop: Backdrop, corner: Dp, enabled: Boole
                 val tint = UiSettings.tintColor
                 val glow = UiSettings.glowColor
                 drawRect(tint.copy(alpha = 0.05f + 0.45f * UiSettings.opacity))
-                // 上面の反射
-                drawOval(
+                // 上面の反射: 形を作らず、縁からガラス全体へ自然に溶けるグラデーション
+                drawRect(
                     Brush.verticalGradient(
-                        listOf(glow.copy(alpha = (0.65f * UiSettings.reflection).coerceAtMost(1f)), Color.Transparent),
-                        startY = size.height * 0.04f,
-                        endY = size.height * 0.45f,
+                        listOf(glow.copy(alpha = (0.26f * UiSettings.reflection).coerceAtMost(1f)), Color.Transparent),
+                        startY = 0f,
+                        endY = size.height * 0.6f,
                     ),
-                    topLeft = Offset(size.width * 0.12f, size.height * 0.04f),
-                    size = Size(size.width * 0.76f, size.height * 0.42f),
                 )
                 // 押している間は全体が光る
                 if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.38f * a))
@@ -1311,7 +1339,7 @@ private fun MenuIcon(icon: ImageVector) {
 }
 
 @Composable
-private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
+private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (ArtistItem) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.artists))
         VitaList {
@@ -1320,6 +1348,7 @@ private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
                     index = i,
                     title = a.name,
                     subtitle = stringResource(R.string.count_album_song, a.albumCount, a.songCount),
+                    onLongClick = { onLong(a) },
                     onClick = { onOpen(a) },
                 ) { Art(a.rep, 160, Modifier.size(56.dp)) }
             }
@@ -1328,28 +1357,19 @@ private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
 }
 
 @Composable
-private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpenAll: () -> Unit, onOpen: (AlbumItem) -> Unit) {
+private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
     val albums = remember(lib, screen) {
         if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist)
     }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
         VitaList {
-            if (screen.artist != null) {
-                item(key = "all") {
-                    VitaRow(
-                        index = 0,
-                        title = stringResource(R.string.all),
-                        subtitle = null,
-                        onClick = onOpenAll,
-                    ) { LeafPlaceholder() }
-                }
-            }
             itemsIndexed(albums, key = { _, it -> it.albumId }) { i, al ->
                 VitaRow(
-                    index = i + 1,
+                    index = i,
                     title = al.name,
                     subtitle = al.artist + "  " + stringResource(R.string.count_song, al.songCount),
+                    onLongClick = { onLong(al) },
                     onClick = { onOpen(al) },
                 ) { Art(al.rep, 160, Modifier.size(56.dp)) }
             }
@@ -2022,6 +2042,15 @@ private fun SettingsScreen(pc: PlayerController) {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
 
+            SectionTitle("再生画面の背景")
+            SettingSwitch("ジャケットの色がゆっくり動く背景", UiSettings.bgAnim) { UiSettings.bgAnim = it; UiSettings.save() }
+            SettingSlider("動きの速さ", UiSettings.bgSpeed, 0.2f..3f, String.format(Locale.US, "x%.1f", UiSettings.bgSpeed)) {
+                UiSettings.bgSpeed = it; UiSettings.save()
+            }
+            SettingSlider("背景の明るさ", UiSettings.bgBright, 0.5f..1.5f, "${(UiSettings.bgBright * 100).roundToInt()}%") {
+                UiSettings.bgBright = it; UiSettings.save()
+            }
+
             SectionTitle("スリープタイマー")
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, min) in listOf("オフ" to 0, "15分" to 15, "30分" to 30, "60分" to 60, "90分" to 90)) {
@@ -2098,49 +2127,49 @@ private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, on
     )
 }
 
-@Composable
-private fun AddToPlaylistDialog(song: Song, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    var creating by remember { mutableStateOf(false) }
-    if (creating) {
-        NameDialog("新しいプレイリスト", "", onDismiss) {
-            PlaylistStore.create(ctx, it, song.id)
-            android.widget.Toast.makeText(ctx, "プレイリストに追加しました", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    } else {
-        val opts = buildList<Pair<String, () -> Unit>> {
-            add("＋ 新しいプレイリスト" to { creating = true })
-            for (pl in PlaylistStore.lists) {
-                add(pl.name to {
-                    PlaylistStore.add(ctx, pl.id, song.id)
-                    android.widget.Toast.makeText(ctx, "「${pl.name}」に追加しました", android.widget.Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                })
-            }
-        }
-        ChoiceDialog("プレイリストに追加", opts, onDismiss)
-    }
-}
-
-
 // ---------------------------------------------------------------- 再生画面の動く背景
 
 private val DefaultPalette = listOf(
     Color(0xFF4A1A8C), Color(0xFF7A2AA8), Color(0xFF5A2A9C), Color(0xFF8A3AB0), Color(0xFF3A1470),
 )
 
-/** ジャケットから 5 色を取り出す。暗めに落として、白い文字が読めるようにする。 */
+/** ジャケットから、目立つ色を4色と土台の暗い色を取り出す (色相ごとに集計して、鮮やかな色を優先)。 */
 private fun artPalette(b: Bitmap): List<Color> {
-    val sm = Bitmap.createScaledBitmap(b, 3, 3, true)
-    val pts = listOf(0 to 0, 2 to 0, 0 to 2, 2 to 2, 1 to 1)
+    val sm = Bitmap.createScaledBitmap(b, 24, 24, true)
     val hsv = FloatArray(3)
-    return pts.map { (x, y) ->
-        android.graphics.Color.colorToHSV(sm.getPixel(x, y), hsv)
-        hsv[1] = (hsv[1] * 1.2f + 0.05f).coerceIn(0f, 1f)
-        hsv[2] = (hsv[2] * 0.62f).coerceIn(0.16f, 0.60f)
-        Color(android.graphics.Color.HSVToColor(hsv))
+    val w = FloatArray(13)
+    val rs = FloatArray(13)
+    val gs = FloatArray(13)
+    val bs = FloatArray(13)
+    var tr = 0f; var tg = 0f; var tb = 0f
+    for (y in 0 until 24) for (x in 0 until 24) {
+        val px = sm.getPixel(x, y)
+        android.graphics.Color.colorToHSV(px, hsv)
+        val r = android.graphics.Color.red(px) / 255f
+        val g = android.graphics.Color.green(px) / 255f
+        val bl = android.graphics.Color.blue(px) / 255f
+        tr += r; tg += g; tb += bl
+        val bin = if (hsv[1] < 0.15f) 12 else ((hsv[0] / 30f).toInt() % 12)
+        val wt = (0.25f + hsv[1]) * (0.3f + hsv[2])
+        w[bin] += wt; rs[bin] += r * wt; gs[bin] += g * wt; bs[bin] += bl * wt
     }
+    val order = (0 until 13).filter { w[it] > 0f }.sortedByDescending { w[it] }
+    fun tone(r: Float, g: Float, bl: Float, neutral: Boolean): Color {
+        android.graphics.Color.colorToHSV(android.graphics.Color.rgb((r * 255).toInt(), (g * 255).toInt(), (bl * 255).toInt()), hsv)
+        if (!neutral) hsv[1] = (hsv[1] * 1.1f).coerceIn(0.35f, 0.95f)
+        hsv[2] = (hsv[2] * 0.85f).coerceIn(0.30f, 0.75f)
+        return Color(android.graphics.Color.HSVToColor(hsv))
+    }
+    val cols = order.take(4).map { tone(rs[it] / w[it], gs[it] / w[it], bs[it] / w[it], it == 12) }.toMutableList()
+    val n = 24f * 24f
+    android.graphics.Color.colorToHSV(android.graphics.Color.rgb((tr / n * 255).toInt(), (tg / n * 255).toInt(), (tb / n * 255).toInt()), hsv)
+    hsv[2] = (hsv[2] * 0.40f).coerceIn(0.10f, 0.35f)
+    val base = Color(android.graphics.Color.HSVToColor(hsv))
+    while (cols.size < 4) cols += (cols.lastOrNull() ?: base)
+    return cols + base
 }
+
+private fun Color.scaled(k: Float) = Color((red * k).coerceIn(0f, 1f), (green * k).coerceIn(0f, 1f), (blue * k).coerceIn(0f, 1f), alpha)
 
 @Composable
 private fun ArtBackground(song: Song?, visible: Boolean) {
@@ -2152,17 +2181,20 @@ private fun ArtBackground(song: Song?, visible: Boolean) {
         value = withContext(Dispatchers.Default) { artPalette(bmp) }
     }
     // 曲が変わると、色が約1.2秒かけて溶け合うように変わる
-    val c0 by animateColorAsState(colors[0], tween(1200), label = "c0")
-    val c1 by animateColorAsState(colors[1], tween(1200), label = "c1")
-    val c2 by animateColorAsState(colors[2], tween(1200), label = "c2")
-    val c3 by animateColorAsState(colors[3], tween(1200), label = "c3")
-    val c4 by animateColorAsState(colors[4], tween(1200), label = "c4")
+    val k = UiSettings.bgBright
+    val c0 by animateColorAsState(colors[0].scaled(k), tween(1200), label = "c0")
+    val c1 by animateColorAsState(colors[1].scaled(k), tween(1200), label = "c1")
+    val c2 by animateColorAsState(colors[2].scaled(k), tween(1200), label = "c2")
+    val c3 by animateColorAsState(colors[3].scaled(k), tween(1200), label = "c3")
+    val c4 by animateColorAsState(colors[4].scaled(k), tween(1200), label = "c4")
     if (a < 0.003f) return
-    val t by rememberInfiniteTransition(label = "artBg").animateFloat(
+    val period = (60000f / UiSettings.bgSpeed.coerceAtLeast(0.1f)).toInt()
+    val tAnim by rememberInfiniteTransition(label = "artBg").animateFloat(
         0f, (2 * Math.PI).toFloat(),
-        infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart),
+        infiniteRepeatable(tween(period, easing = LinearEasing), RepeatMode.Restart),
         label = "artBgT",
     )
+    val t = if (UiSettings.bgAnim) tAnim else 0.8f
     Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = a }) {
         val w = size.width
         val h = size.height
@@ -2189,6 +2221,61 @@ private fun ArtBackground(song: Song?, visible: Boolean) {
         blob(c2, 1, 3.4f, 0.30f, 0.12f, 0.30f, 0.78f)
         blob(c3, 2, 5.0f, 0.22f, 0.16f, 0.80f, 0.82f)
         // 下側を少し暗くして、操作ボタンと文字を読みやすく
-        drawRect(Brush.verticalGradient(listOf(Color(0x14000000), Color(0x55000000))))
+        drawRect(Brush.verticalGradient(listOf(Color(0x0A000000), Color(0x40000000))))
+    }
+}
+
+
+/** Vita のポップアップメニュー風: 右上に小さく出る、暗い半透明のメニュー。 */
+@Composable
+private fun VitaMenu(options: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { shown = true }
+    val p by animateFloatAsState(if (shown) 1f else 0f, tween(170, easing = FastOutSlowInEasing), label = "menu")
+    fun close(after: (() -> Unit)? = null) {
+        if (!shown) return
+        shown = false
+        scope.launch {
+            delay(180)
+            onDismiss()
+            after?.invoke()
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { close() } }
+    ) {
+        Column(
+            Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 14.dp, end = 14.dp)
+                .graphicsLayer {
+                    alpha = p
+                    scaleX = 0.82f + 0.18f * p
+                    scaleY = 0.82f + 0.18f * p
+                    transformOrigin = TransformOrigin(1f, 0f)
+                }
+                .widthIn(min = 150.dp, max = 260.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xEB14101C))
+                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(12.dp))
+                .pointerInput(Unit) { detectTapGestures { } }
+        ) {
+            options.forEachIndexed { i, (label, action) ->
+                if (i > 0) HorizontalDivider(color = Color(0x33FFFFFF))
+                val src = remember { MutableInteractionSource() }
+                val lit by rememberHold(src)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
+                        .clickable(interactionSource = src, indication = null) { close(action) }
+                        .padding(horizontal = 18.dp, vertical = 13.dp)
+                ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
     }
 }
