@@ -234,7 +234,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
     BackHandler(enabled = stack.size > 1 && !exiting) { pop() }
-    LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
 
     val current = state.mediaId?.let { library?.byId?.get(it) }
 
@@ -260,6 +259,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
         flipped = false
     }
+    LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
     val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
     val fileInfo by produceState<List<Pair<String, String>>?>(null, current?.id, flipped) {
         value = null
