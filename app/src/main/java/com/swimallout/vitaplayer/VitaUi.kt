@@ -306,8 +306,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     // 前後のジャケットを先に読み込んでおく (切り替え時の点滅防止)
     LaunchedEffect(entries) {
-        for (e in entries) {
-            if (abs(e.v - state.curV) <= 8) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
+        for (e in entries.sortedBy { abs(it.v - state.curV) }) {
+            if (abs(e.v - state.curV) <= 24) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
         }
     }
     fun showAdd(song: Song) {
@@ -464,7 +464,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val shown = entries.mapNotNull { e ->
                 val sg = lib2?.byId?.get(e.id) ?: return@mapNotNull null
                 val pos = (e.v - anchor) - slideVal
-                if (abs(pos) < 3.2f) Triple(e, sg, pos) else null
+                if (abs(pos) < 2.5f) Triple(e, sg, pos) else null
             }
             for ((e, sg, pos) in shown) {
                 key(e.v) {
@@ -474,11 +474,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     val sc = if (portrait) lerp(1f, 0.78f, near) else lerp(1f, 0.86f, near)
                     val sidePx = w * sc
                     val far = (ap - 1f).coerceAtLeast(0f)
-                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.2f) * w * spread else 0f
-                    val dy = if (portrait) 0f else sgn * (near * 0.34f + far * 0.12f) * w * spread
+                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.14f) * w * spread else 0f
+                    val dy = if (portrait) 0f else sgn * (near * 0.34f + far * 0.10f) * w * spread
                     // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
-                    val fade = (3f - ap).coerceIn(0f, 1f)
+                    val fade = (2.4f - ap).coerceIn(0f, 1f)
                     val alpha = (1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)
                     val isCur = e.v == state.curV
                     ArtWithReflection(
@@ -809,14 +809,21 @@ private fun Header(title: String) {
 }
 
 @Composable
-private fun rememberArt(song: Song?, px: Int): Bitmap? {
+private fun rememberArtS(song: Song?, px: Int): Pair<Bitmap?, Boolean> {
     val ctx = LocalContext.current
     var bmp by remember(song?.albumId, px) { mutableStateOf(song?.let { ArtLoader.peek(it, px) }) }
+    var done by remember(song?.albumId, px) { mutableStateOf(bmp != null || song == null) }
     LaunchedEffect(song?.albumId, px) {
-        if (bmp == null && song != null) bmp = ArtLoader.load(ctx, song, px)
+        if (bmp == null && song != null) {
+            bmp = ArtLoader.load(ctx, song, px)
+            done = true
+        }
     }
-    return bmp
+    return bmp to done
 }
+
+@Composable
+private fun rememberArt(song: Song?, px: Int): Bitmap? = rememberArtS(song, px).first
 
 /** 押した瞬間に点灯し、指を離しても最低 hold ミリ秒は点灯を保つ (一瞬のタップでも必ず見える)。 */
 @Composable
@@ -847,9 +854,12 @@ private fun rememberHold(src: MutableInteractionSource, hold: Long = 170L): Stat
 
 @Composable
 fun Art(song: Song?, px: Int, modifier: Modifier = Modifier) {
-    val b = rememberArt(song, px)
+    val (b, done) = rememberArtS(song, px)
     if (b != null) {
         Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    } else if (!done) {
+        // 読み込み中は、音符を出さず薄い面だけ (ちらつき防止)
+        Box(modifier.background(Color(0x1AFFFFFF)))
     } else {
         Box(modifier.background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MusicNote, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.fillMaxSize(0.5f))
@@ -947,16 +957,22 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
             drawContent()
             clipPath(shape) {
                 // 上面のなだらかな反射 (細い帯)
-                drawRoundRect(
-                    Brush.verticalGradient(
-                        listOf(glow.copy(alpha = (0.80f * rl + 0.2f * a).coerceAtMost(1f)), glow.copy(alpha = 0.03f)),
-                        startY = h * 0.04f,
-                        endY = h * 0.48f,
-                    ),
-                    topLeft = Offset(w * 0.05f, h * 0.05f),
-                    size = Size(w * 0.90f, h * 0.43f),
-                    cornerRadius = CornerRadius(r * 0.85f, r * 0.85f),
+                val topBrush = Brush.verticalGradient(
+                    listOf(glow.copy(alpha = (0.80f * rl + 0.2f * a).coerceAtMost(1f)), glow.copy(alpha = 0.03f)),
+                    startY = h * 0.04f,
+                    endY = h * 0.48f,
                 )
+                if (r >= minOf(w, h) * 0.45f) {
+                    // 丸いボタン: 円の内側に収まる楕円にして、上が欠けないようにする
+                    drawOval(topBrush, topLeft = Offset(w * 0.17f, h * 0.05f), size = Size(w * 0.66f, h * 0.40f))
+                } else {
+                    drawRoundRect(
+                        topBrush,
+                        topLeft = Offset(w * 0.05f, h * 0.05f),
+                        size = Size(w * 0.90f, h * 0.43f),
+                        cornerRadius = CornerRadius(r * 0.85f, r * 0.85f),
+                    )
+                }
                 // 下側の細い反射
                 drawRoundRect(
                     Brush.verticalGradient(
