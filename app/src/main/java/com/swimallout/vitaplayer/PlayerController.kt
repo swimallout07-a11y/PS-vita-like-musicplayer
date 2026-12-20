@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -48,6 +50,8 @@ class PlayerController(context: Context) {
         val hasNext: Boolean = false,
         val hasPrevious: Boolean = false,
         val curV: Int = 0,
+        val beforeCount: Int = 0,
+        val afterCount: Int = 0,
         /** 現在の曲の前後 (カバーフロー用)。 */
         val entries: List<Entry> = emptyList(),
     )
@@ -128,7 +132,7 @@ class PlayerController(context: Context) {
         val ci = c.currentMediaItemIndex
         val list = ArrayList<Entry>()
         if (cnt > 0 && ci in 0 until cnt) {
-            for (i in maxOf(0, ci - 6)..minOf(cnt - 1, ci + 6)) {
+            for (i in maxOf(0, ci - 50)..minOf(cnt - 1, ci + 50)) {
                 val it = c.getMediaItemAt(i)
                 val id = it.mediaId.toLongOrNull() ?: continue
                 list += Entry(virt(it), id)
@@ -143,6 +147,8 @@ class PlayerController(context: Context) {
             hasNext = c.hasNextMediaItem(),
             hasPrevious = c.hasPreviousMediaItem(),
             curV = c.currentMediaItem?.let { virt(it) } ?: 0,
+            beforeCount = ci.coerceAtLeast(0),
+            afterCount = (cnt - 1 - ci).coerceAtLeast(0),
             entries = list,
         )
     }
@@ -188,6 +194,30 @@ class PlayerController(context: Context) {
     fun nextItem() = withController { it.seekToNextMediaItem() }
 
     fun previousItem() = withController { it.seekToPreviousMediaItem() }
+
+    /** 勢いよくスワイプしたとき: k 曲まとめて移動 (負なら戻る)。 */
+    fun skipBy(k: Int) = withController { c ->
+        val t = (c.currentMediaItemIndex + k).coerceIn(0, maxOf(0, c.mediaItemCount - 1))
+        c.seekTo(t, 0L)
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val _sleepAt = MutableStateFlow(0L)
+    val sleepAt: StateFlow<Long> = _sleepAt.asStateFlow()
+
+    /** スリープタイマー: 指定分後に再生を止める (0 で解除)。 */
+    fun setSleepTimer(minutes: Int) {
+        handler.removeCallbacksAndMessages(null)
+        if (minutes <= 0) {
+            _sleepAt.value = 0L
+            return
+        }
+        _sleepAt.value = System.currentTimeMillis() + minutes * 60_000L
+        handler.postDelayed({
+            controller?.pause()
+            _sleepAt.value = 0L
+        }, minutes * 60_000L)
+    }
 
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
 

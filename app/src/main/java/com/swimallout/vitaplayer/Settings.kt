@@ -1,0 +1,130 @@
+package com.swimallout.vitaplayer
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 見た目・再生まわりの設定 (SharedPreferences に保存)。 */
+object UiSettings {
+    private var prefs: SharedPreferences? = null
+
+    // ガラス
+    var opacity by mutableFloatStateOf(0.4f)      // 透明度 (大きいほど濃い)
+    var refraction by mutableFloatStateOf(0.55f)  // 屈折 (光のにじみ)
+    var reflection by mutableFloatStateOf(0.6f)   // 反射光の強さ
+    var border by mutableStateOf(true)            // 縁の光 (枠)
+    var tint by mutableIntStateOf(0xFFC890F8.toInt())
+    var glow by mutableIntStateOf(0xFFFFFFFF.toInt())
+
+    // 再生
+    var keepOn by mutableStateOf(false)
+    var reflect by mutableStateOf(true)
+    var sides by mutableStateOf(true)
+    var fling by mutableFloatStateOf(1f)
+    var restartOnPrev by mutableStateOf(true)
+    var thumbAngle by mutableFloatStateOf(25f)
+
+    val tintColor get() = Color(tint)
+    val glowColor get() = Color(glow)
+
+    fun load(ctx: Context) {
+        val p = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        if (prefs != null) return
+        prefs = p
+        opacity = p.getFloat("opacity", opacity)
+        refraction = p.getFloat("refraction", refraction)
+        reflection = p.getFloat("reflection", reflection)
+        border = p.getBoolean("border", border)
+        tint = p.getInt("tint", tint)
+        glow = p.getInt("glow", glow)
+        keepOn = p.getBoolean("keepOn", keepOn)
+        reflect = p.getBoolean("reflect", reflect)
+        sides = p.getBoolean("sides", sides)
+        fling = p.getFloat("fling", fling)
+        restartOnPrev = p.getBoolean("restartOnPrev", restartOnPrev)
+        thumbAngle = p.getFloat("thumbAngle", thumbAngle)
+    }
+
+    fun save() {
+        prefs?.edit()
+            ?.putFloat("opacity", opacity)?.putFloat("refraction", refraction)?.putFloat("reflection", reflection)
+            ?.putBoolean("border", border)?.putInt("tint", tint)?.putInt("glow", glow)
+            ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
+            ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)
+            ?.apply()
+    }
+
+    fun resetGlass() {
+        opacity = 0.4f; refraction = 0.55f; reflection = 0.6f; border = true
+        tint = 0xFFC890F8.toInt(); glow = 0xFFFFFFFF.toInt()
+        save()
+    }
+}
+
+data class Playlist(val id: Long, val name: String, val songIds: List<Long>)
+
+/** プレイリスト (端末内に JSON で保存)。 */
+object PlaylistStore {
+    val lists = mutableStateListOf<Playlist>()
+    private var loaded = false
+
+    fun load(ctx: Context) {
+        if (loaded) return
+        loaded = true
+        val raw = ctx.getSharedPreferences("playlists", Context.MODE_PRIVATE).getString("json", null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val ids = o.getJSONArray("songs")
+                lists += Playlist(o.getLong("id"), o.getString("name"), (0 until ids.length()).map { ids.getLong(it) })
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun save(ctx: Context) {
+        val arr = JSONArray()
+        for (p in lists) {
+            arr.put(
+                JSONObject().put("id", p.id).put("name", p.name)
+                    .put("songs", JSONArray().apply { p.songIds.forEach { put(it) } })
+            )
+        }
+        ctx.getSharedPreferences("playlists", Context.MODE_PRIVATE).edit().putString("json", arr.toString()).apply()
+    }
+
+    fun create(ctx: Context, name: String, firstSong: Long? = null): Playlist {
+        val p = Playlist(System.currentTimeMillis(), name.trim().ifBlank { "プレイリスト" }, listOfNotNull(firstSong))
+        lists += p
+        save(ctx)
+        return p
+    }
+
+    private fun update(ctx: Context, id: Long, f: (Playlist) -> Playlist) {
+        val i = lists.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            lists[i] = f(lists[i])
+            save(ctx)
+        }
+    }
+
+    fun rename(ctx: Context, id: Long, name: String) = update(ctx, id) { it.copy(name = name.trim().ifBlank { it.name }) }
+    fun add(ctx: Context, id: Long, songId: Long) = update(ctx, id) { it.copy(songIds = it.songIds + songId) }
+    fun removeSong(ctx: Context, id: Long, index: Int) = update(ctx, id) {
+        it.copy(songIds = it.songIds.filterIndexed { i, _ -> i != index })
+    }
+
+    fun delete(ctx: Context, id: Long) {
+        lists.removeAll { it.id == id }
+        save(ctx)
+    }
+}

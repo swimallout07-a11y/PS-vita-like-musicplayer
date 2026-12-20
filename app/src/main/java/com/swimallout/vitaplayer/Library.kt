@@ -24,7 +24,11 @@ data class Song(
     val durationMs: Long,
     val trackNo: Int,
     val uri: Uri,
-)
+    val albumArtist: String = "",
+) {
+    /** アーティスト一覧で使う名前。アルバムアーティスト優先、なければ曲のアーティスト。 */
+    val group: String get() = albumArtist.ifBlank { artist }
+}
 
 data class ArtistItem(val name: String, val albumCount: Int, val songCount: Int, val rep: Song)
 
@@ -55,7 +59,8 @@ object MusicRepository {
     fun load(context: Context): List<Song> {
         val unknown = context.getString(R.string.unknown)
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
+        val hasAA = android.os.Build.VERSION.SDK_INT >= 30
+        val projection = listOfNotNull(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
@@ -63,7 +68,8 @@ object MusicRepository {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
-        )
+            if (hasAA) MediaStore.Audio.Media.ALBUM_ARTIST else null,
+        ).toTypedArray()
         val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR " +
             "(${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 " +
             "AND ${MediaStore.Audio.Media.IS_ALARM} = 0)) AND ${MediaStore.Audio.Media.DURATION} > 0"
@@ -76,6 +82,7 @@ object MusicRepository {
             val iAlbumId = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val iDuration = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+            val iAA = if (hasAA) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 fun clean(s: String?): String =
@@ -89,6 +96,7 @@ object MusicRepository {
                     durationMs = c.getLong(iDuration),
                     trackNo = c.getInt(iTrack) % 1000,
                     uri = ContentUris.withAppendedId(collection, id),
+                    albumArtist = if (iAA >= 0) c.getString(iAA).orEmpty().let { if (it == MediaStore.UNKNOWN_STRING) "" else it.trim() } else "",
                 )
             }
         }
@@ -102,25 +110,25 @@ class Library(val songs: List<Song>) {
     val allSongs: List<Song> = Gojuon.sorted(songs) { it.title }
 
     val artists: List<ArtistItem> = Gojuon.sorted(
-        songs.groupBy { it.artist }.map { (name, list) ->
+        songs.groupBy { it.group }.map { (name, list) ->
             ArtistItem(name, list.map { it.albumId }.distinct().size, list.size, list.first())
         }
     ) { it.name }
 
     val albums: List<AlbumItem> = Gojuon.sorted(
         songs.groupBy { it.albumId }.map { (id, list) ->
-            AlbumItem(id, list.first().album, list.first().artist, list.size, list.first())
+            AlbumItem(id, list.first().album, list.first().group, list.size, list.first())
         }
     ) { it.name }
 
     fun albumsOf(artist: String): List<AlbumItem> {
-        val ids = songs.filter { it.artist == artist }.map { it.albumId }.toSet()
+        val ids = songs.filter { it.group == artist }.map { it.albumId }.toSet()
         return albums.filter { it.albumId in ids }
     }
 
     fun songsOf(artist: String?, albumId: Long?): List<Song> {
         val base = songs.filter {
-            (artist == null || it.artist == artist) && (albumId == null || it.albumId == albumId)
+            (artist == null || it.group == artist) && (albumId == null || it.albumId == albumId)
         }
         return if (albumId != null) {
             base.sortedWith(compareBy({ it.trackNo }, { it.title }))

@@ -93,6 +93,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -175,6 +190,9 @@ sealed interface Screen {
     data class Songs(val artist: String?, val albumId: Long?, val title: String) : Screen
     data object Player : Screen
     data object Equalizer : Screen
+    data object Settings : Screen
+    data object Playlists : Screen
+    data class PlaylistSongs(val id: Long, val title: String) : Screen
 }
 
 private val LocalRowDelay = compositionLocalOf { 300 }
@@ -214,7 +232,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
 
+    UiSettings.load(ctx)
+    PlaylistStore.load(ctx)
     val state by pc.state.collectAsState()
+    var dialogContent by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
     val stack = remember { mutableStateListOf<Screen>(Screen.Menu) }
     var forward by remember { mutableStateOf(true) }
     var pushDelay by remember { mutableIntStateOf(420) }
@@ -286,8 +307,15 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     // 前後のジャケットを先に読み込んでおく (切り替え時の点滅防止)
     LaunchedEffect(entries) {
-        for (e in entries) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
+        for (e in entries) {
+            if (abs(e.v - state.curV) <= 8) library?.byId?.get(e.id)?.let { ArtLoader.load(ctx, it, 480) }
+        }
     }
+    fun showAdd(song: Song) {
+        dialogContent = { dismiss -> AddToPlaylistDialog(song, dismiss) }
+    }
+    val rootView = LocalView.current
+    SideEffect { rootView.keepScreenOn = UiSettings.keepOn && screen == Screen.Player }
     val songsLabel = stringResource(R.string.songs)
     val albumsLabel = stringResource(R.string.albums)
 
@@ -322,6 +350,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     onArtists = { push(Screen.Artists) },
                                     onAlbums = { push(Screen.Albums(null, albumsLabel)) },
                                     onSongs = { push(Screen.Songs(null, null, songsLabel)) },
+                                    onPlaylists = { push(Screen.Playlists) },
                                     onShuffleAll = {
                                         pc.playQueue(lib.allSongs, Random.nextInt(lib.allSongs.size), shuffle = true)
                                         push(Screen.Player)
@@ -335,7 +364,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 is Screen.Songs -> {
                                     val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId) }
-                                    SongsScreen(scr.title, list, state.mediaId, numbered = false) { index ->
+                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, onLong = { idx -> showAdd(list[idx]) }) { index ->
                                         pc.playQueue(list, index)
                                         push(Screen.Player)
                                     }
@@ -344,8 +373,65 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     pc, state, current, frontSong, progress,
                                     onEqualizer = { push(Screen.Equalizer) },
                                     onArtSlot = { playerRect = it },
+                                    onArtist = { sg -> push(Screen.Albums(sg.group, sg.group)) },
+                                    onAlbum = { sg -> push(Screen.Songs(null, sg.albumId, sg.album)) },
+                                    onAddPlaylist = { sg -> showAdd(sg) },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
+                                Screen.Settings -> SettingsScreen(pc)
+                                Screen.Playlists -> PlaylistsScreen(
+                                    lib,
+                                    onOpen = { pl -> push(Screen.PlaylistSongs(pl.id, pl.name)) },
+                                    onNew = {
+                                        dialogContent = { dismiss ->
+                                            NameDialog("新しいプレイリスト", "", dismiss) { PlaylistStore.create(ctx, it) }
+                                        }
+                                    },
+                                    onLong = { pl ->
+                                        dialogContent = { dismiss ->
+                                            ChoiceDialog(
+                                                pl.name,
+                                                listOf(
+                                                    "名前を変更" to {
+                                                        dialogContent = { d2 ->
+                                                            NameDialog("名前を変更", pl.name, d2) { PlaylistStore.rename(ctx, pl.id, it) }
+                                                        }
+                                                    },
+                                                    "削除" to {
+                                                        PlaylistStore.delete(ctx, pl.id)
+                                                        dismiss()
+                                                    },
+                                                ),
+                                                dismiss,
+                                            )
+                                        }
+                                    },
+                                )
+                                is Screen.PlaylistSongs -> {
+                                    val pl = PlaylistStore.lists.firstOrNull { it.id == scr.id }
+                                    val pairs = remember(pl, lib) {
+                                        pl?.songIds?.mapIndexedNotNull { i, id -> lib.byId[id]?.let { i to it } } ?: emptyList()
+                                    }
+                                    SongsScreen(
+                                        scr.title, pairs.map { it.second }, state.mediaId, numbered = false,
+                                        onLong = { idx ->
+                                            val (orig, sg) = pairs[idx]
+                                            dialogContent = { dismiss ->
+                                                ChoiceDialog(
+                                                    sg.title,
+                                                    listOf("プレイリストから外す" to {
+                                                        PlaylistStore.removeSong(ctx, scr.id, orig)
+                                                        dismiss()
+                                                    }),
+                                                    dismiss,
+                                                )
+                                            }
+                                        },
+                                    ) { index ->
+                                        pc.playQueue(pairs.map { it.second }, index)
+                                        push(Screen.Player)
+                                    }
+                                }
                             }
                         }
                     }
@@ -360,7 +446,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         if (current != null && granted && rootSize != IntSize.Zero) {
             val thumbW = with(density) { 72.dp.toPx() }
             val thumbH = thumbW * 1.3f
-            val thumbX = rootSize.width - with(density) { 18.dp.toPx() } - thumbW
+            val thumbX = rootSize.width - with(density) { 30.dp.toPx() } - thumbW
             val thumbY = rootSize.height - navB - with(density) { 10.dp.toPx() } - thumbH
             val toBig = screen == Screen.Player && playerRect != null
             val p by animateFloatAsState(
@@ -394,13 +480,15 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
                     val fade = (3f - ap).coerceIn(0f, 1f)
-                    val alpha = (1f - near) + near * spread * fade
+                    val alpha = (1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)
                     val isCur = e.v == state.curV
                     ArtWithReflection(
                         sg,
                         side = with(density) { sidePx.toDp() },
                         px = 480,
                         tilt = tilt,
+                        rotZ = if (isCur) UiSettings.thumbAngle * (1f - p) else 0f,
+                        reflection = if (UiSettings.reflect) 0.3f else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
@@ -426,20 +514,25 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f) {
                 val stepPx by rememberUpdatedState(if (portrait) pr.width * 0.55f else pr.width * 0.5f)
                 val slopThreshold = with(density) { 72.dp.toPx() }
-                fun settle(to: Float, then: () -> Unit = {}) {
+                fun settle(to: Float, ms: Int = 220, then: () -> Unit = {}) {
                     scope.launch {
-                        animate(slideVal, to, animationSpec = tween(220, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
+                        animate(slideVal, to, animationSpec = tween(ms, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
                         then()
                     }
                 }
-                fun finish(axis: Int, tx: Float, ty: Float) {
+                fun finish(axis: Int, tx: Float, ty: Float, vel: Float) {
                     val skipAxis = if (portrait) 1 else 2
                     if (axis == skipAxis) {
                         val v = slideVal
-                        val dir = if (v > 0.3f && state.hasNext) 1 else if (v < -0.3f && state.hasPrevious) -1 else 0
-                        if (dir != 0) {
-                            settle(dir.toFloat()) {
-                                if (dir > 0) pc.nextItem() else pc.previousItem()
+                        // 勢いよく払ったときは、速さに応じてたくさん送る
+                        val fast = abs(vel) > 900f
+                        var dir = if (fast) (if (vel > 0f) 1 else -1) else if (v > 0.3f) 1 else if (v < -0.3f) -1 else 0
+                        var k = if (fast) (abs(vel) * UiSettings.fling / 900f).toInt().coerceIn(1, 40) else 1
+                        val avail = if (dir > 0) state.afterCount else if (dir < 0) state.beforeCount else 0
+                        k = minOf(k, avail)
+                        if (dir != 0 && k > 0) {
+                            settle(dir * k.toFloat(), minOf(1300, 220 + k * 55)) {
+                                pc.skipBy(dir * k)
                                 scope.launch {
                                     delay(1500)
                                     if (state.curV == anchor && slideVal != 0f) settle(0f)
@@ -476,16 +569,23 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             var tx = 0f
                             var ty = 0f
                             var axis = 0
+                            val tracker = VelocityTracker()
+                            fun endVel(): Float {
+                                val vv = tracker.calculateVelocity()
+                                return if (portrait) -vv.x else -vv.y
+                            }
                             val slop = viewConfiguration.touchSlop
                             detectDragGestures(
                                 onDragStart = {
                                     tx = 0f
                                     ty = 0f
                                     axis = 0
+                                    tracker.resetTracking()
                                 },
-                                onDragEnd = { finish(axis, tx, ty) },
-                                onDragCancel = { finish(axis, tx, ty) },
+                                onDragEnd = { finish(axis, tx, ty, endVel()) },
+                                onDragCancel = { finish(axis, tx, ty, 0f) },
                             ) { change, drag ->
+                                tracker.addPosition(change.uptimeMillis, change.position)
                                 tx += drag.x
                                 ty += drag.y
                                 if (axis == 0 && (abs(tx) > slop || abs(ty) > slop)) axis = if (abs(tx) > abs(ty)) 1 else 2
@@ -502,7 +602,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 onClick = { pop() },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
+        } else {
+            SettingsButton(
+                onClick = { push(Screen.Settings) },
+                modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
+            )
         }
+        dialogContent?.let { d -> d { dialogContent = null } }
     }
 }
 
@@ -658,36 +764,6 @@ private fun Modifier.glassCircle(): Modifier = drawBehind {
 @Composable
 private fun Decor() {
     Canvas(Modifier.fillMaxSize()) {
-        // 背景に薄く入る、8分音符が2つ連なった形 (♫)
-        fun beamedNotes(cx: Float, cy: Float, u: Float, alpha: Float) {
-            val col = Color.Black.copy(alpha = alpha)
-            val gap = u * 2.0f           // 2つの音符の間隔
-            val stemH = u * 3.6f
-            val headW = u * 1.25f
-            val headH = u * 0.95f
-            val stemW = u * 0.20f
-            for (i in 0..1) {
-                val hx = cx + i * gap
-                withTransform({ rotate(-22f, Offset(hx, cy)) }) {
-                    drawOval(col, Offset(hx - headW / 2f, cy - headH / 2f), Size(headW, headH))
-                }
-                drawRect(col, Offset(hx + headW * 0.42f, cy - stemH), Size(stemW, stemH))
-            }
-            // 2本の符幹をつなぐ太い旗(ビーム)
-            drawPath(
-                Path().apply {
-                    moveTo(cx + headW * 0.42f, cy - stemH)
-                    lineTo(cx + gap + headW * 0.42f + stemW, cy - stemH - u * 0.55f)
-                    lineTo(cx + gap + headW * 0.42f + stemW, cy - stemH + u * 0.35f)
-                    lineTo(cx + headW * 0.42f, cy - stemH + u * 0.95f)
-                    close()
-                },
-                col,
-            )
-        }
-        val big = size.minDimension * 0.17f
-        beamedNotes(size.width * 0.86f, size.height * 0.62f, big, 0.20f)
-        beamedNotes(size.width * 0.56f, size.height * 0.20f, big * 0.42f, 0.17f)
         // 右下に流れる光の筋
         for (i in 0 until 3) {
             val x0 = size.width * (0.66f + i * 0.08f)
@@ -824,8 +900,8 @@ private fun DrawScope.blurRect(color: Color, x: Float, y: Float, w: Float, h: Fl
 }
 
 /**
- * すりガラス調のボタン。ぼかした半透明の本体、縁に回り込む光、
- * 上面のなだらかな反射、下側のにじむ屈折光からなる。押すと全体が明るく光る。
+ * すりガラス調のボタン。質感は設定画面で変えられる:
+ * 透明度・屈折(光のにじみ)・反射光の強さと色・縁の光の有無・ボタンの色。
  */
 @Composable
 private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: () -> Unit): Modifier {
@@ -835,6 +911,11 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
     return this
         .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
         .drawWithContent {
+            val op = UiSettings.opacity
+            val rf = UiSettings.refraction
+            val rl = UiSettings.reflection
+            val tint = UiSettings.tintColor
+            val glow = UiSettings.glowColor
             val dp = 1.dp.toPx()
             val w = size.width
             val h = size.height
@@ -844,19 +925,24 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
             // 柔らかく落ちる影
             blurRect(Color(0x552A0A55), 2f * dp, 7f * dp, w - 4f * dp, h - 2f * dp, r, 12f * dp)
             // ガラスの本体
+            val ta = 0.06f + 0.55f * op
+            val wa = 0.05f + 0.30f * op
             drawPath(
                 shape,
                 Brush.verticalGradient(
-                    0f to Color(0x4DFFFFFF),
-                    0.5f to Color(0x24E8CFFF),
-                    1f to Color(0x3DFFFFFF),
+                    0f to Color.White.copy(alpha = wa * 1.4f),
+                    0.5f to tint.copy(alpha = ta * 0.8f),
+                    1f to tint.copy(alpha = ta * 1.1f),
                 ),
             )
             clipPath(shape) {
-                // 内側のにじんだ光 (ぼかし)
-                blurRect(Color(0x66FFFFFF), w * 0.12f, h * 0.06f, w * 0.76f, h * 0.30f, r * 0.8f, 9f * dp)
-                blurRect(Color(0x55FFB8F0), w * 0.08f, h * 0.70f, w * 0.84f, h * 0.45f, r, 11f * dp)
-                blurRect(Color(0x338FD8FF), -w * 0.1f, h * 0.55f, w * 0.35f, h * 0.7f, r, 14f * dp)
+                // 屈折: 内側に回り込んでにじむ光 (ぼかし)
+                val bl = (6f + 10f * rf) * dp
+                val ra = 0.3f + 0.9f * rf
+                blurRect(glow.copy(alpha = (0.40f * ra).coerceAtMost(1f)), w * 0.12f, h * 0.05f, w * 0.76f, h * 0.30f, r * 0.8f, bl)
+                blurRect(tint.copy(alpha = (0.55f * ra).coerceAtMost(1f)), w * 0.08f, h * 0.68f, w * 0.84f, h * 0.45f, r, bl * 1.2f)
+                blurRect(Color(0xFF8FD8FF).copy(alpha = 0.22f * ra), -w * 0.1f, h * 0.55f, w * 0.35f, h * 0.7f, r, bl * 1.4f)
+                blurRect(Color(0xFFFFB8E8).copy(alpha = 0.20f * ra), w * 0.78f, -h * 0.1f, w * 0.35f, h * 0.7f, r, bl * 1.4f)
                 if (a > 0.01f) drawRect(Color.White.copy(alpha = 0.30f * a))
             }
             drawContent()
@@ -864,13 +950,24 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
                 // 上面のなだらかな反射 (細い帯)
                 drawRoundRect(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.55f + 0.2f * a), Color.White.copy(alpha = 0.04f)),
+                        listOf(glow.copy(alpha = (0.80f * rl + 0.2f * a).coerceAtMost(1f)), glow.copy(alpha = 0.03f)),
                         startY = h * 0.04f,
                         endY = h * 0.48f,
                     ),
                     topLeft = Offset(w * 0.05f, h * 0.05f),
                     size = Size(w * 0.90f, h * 0.43f),
                     cornerRadius = CornerRadius(r * 0.85f, r * 0.85f),
+                )
+                // 下側の細い反射
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, glow.copy(alpha = 0.35f * rl)),
+                        startY = h * 0.72f,
+                        endY = h * 0.97f,
+                    ),
+                    topLeft = Offset(w * 0.14f, h * 0.72f),
+                    size = Size(w * 0.72f, h * 0.25f),
+                    cornerRadius = CornerRadius(r * 0.6f, r * 0.6f),
                 )
                 if (a > 0.01f) {
                     drawRect(
@@ -882,19 +979,20 @@ private fun Modifier.dropButton(corner: Dp, enabled: Boolean = true, onClick: ()
                     )
                 }
             }
-            // 縁に回り込む光: 左上と右下が明るく、他は薄い
-            drawPath(
-                shape,
-                Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.95f),
-                    0.35f to Color.White.copy(alpha = 0.18f),
-                    0.65f to Color.White.copy(alpha = 0.18f),
-                    1f to Color.White.copy(alpha = 0.75f),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h),
-                ),
-                style = Stroke(width = 1.3f * dp),
-            )
+            if (UiSettings.border) {
+                // 縁の光: ぐるっと一周つながり、左上と右下がとくに明るい
+                drawPath(
+                    shape,
+                    Brush.linearGradient(
+                        0f to glow.copy(alpha = 0.95f),
+                        0.5f to glow.copy(alpha = 0.50f),
+                        1f to glow.copy(alpha = 0.85f),
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h),
+                    ),
+                    style = Stroke(width = 1.4f * dp),
+                )
+            }
         }
 }
 
@@ -934,6 +1032,7 @@ private fun ArtWithReflection(
     side: Dp,
     px: Int = 640,
     tilt: Float = 12f,
+    rotZ: Float = 0f,
     reflection: Float = 0.3f,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
@@ -943,6 +1042,7 @@ private fun ArtWithReflection(
     Column(
         modifier.graphicsLayer {
             rotationY = tilt
+            rotationZ = rotZ
             cameraDistance = 14f * density
         }
     ) {
@@ -990,6 +1090,7 @@ private fun ArtWithReflection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VitaRow(
     title: String,
@@ -997,6 +1098,7 @@ private fun VitaRow(
     highlighted: Boolean = false,
     index: Int = 99,
     leadingSize: Dp = 56.dp,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
 ) {
@@ -1033,7 +1135,7 @@ private fun VitaRow(
                         )
                     }
                 }
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1080,13 +1182,14 @@ private fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 // ---------------------------------------------------------------- 一覧画面
 
 @Composable
-private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onShuffleAll: () -> Unit) {
+private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.music))
         VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
         VitaRow(stringResource(R.string.albums), null, index = 1, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
         VitaRow(stringResource(R.string.songs), null, index = 2, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
-        VitaRow(stringResource(R.string.shuffle_all), null, index = 3, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
+        VitaRow("プレイリスト", null, index = 3, onClick = onPlaylists) { MenuIcon(Icons.Filled.QueueMusic) }
+        VitaRow(stringResource(R.string.shuffle_all), null, index = 4, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
     }
 }
 
@@ -1099,7 +1202,7 @@ private fun MenuIcon(icon: ImageVector) {
 private fun ArtistsScreen(lib: Library, onOpen: (ArtistItem) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.artists))
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
+        VitaList {
             itemsIndexed(lib.artists, key = { _, it -> it.name }) { i, a ->
                 VitaRow(
                     index = i,
@@ -1119,7 +1222,7 @@ private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpenAll: () -> U
     }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
+        VitaList {
             if (screen.artist != null) {
                 item(key = "all") {
                     VitaRow(
@@ -1143,16 +1246,17 @@ private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onOpenAll: () -> U
 }
 
 @Composable
-private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, numbered: Boolean, onPlay: (Int) -> Unit) {
+private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, numbered: Boolean, onLong: ((Int) -> Unit)? = null, onPlay: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(title)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
-            itemsIndexed(songs, key = { _, s -> s.id }) { index, s ->
+        VitaList {
+            itemsIndexed(songs, key = { i, s -> "$i-${s.id}" }) { index, s ->
                 VitaRow(
                     index = index,
                     title = s.title,
                     subtitle = s.artist + (if (numbered) "" else " / " + s.album),
                     highlighted = s.id == playingId,
+                    onLongClick = onLong?.let { f -> { f(index) } },
                     onClick = { onPlay(index) },
                 ) {
                     if (numbered) NumberBadge(if (s.trackNo > 0) s.trackNo else index + 1)
@@ -1254,14 +1358,14 @@ private fun GlossButton(
 }
 
 @Composable
-private fun ExtraButton(icon: ImageVector, labelRes: Int, active: Boolean, onClick: () -> Unit) {
+private fun ExtraButton(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
     val tint = if (active) Lime else Color.White
     Column(
         Modifier.vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
-        Text(stringResource(labelRes), color = tint, fontSize = 12.sp)
+        Text(label, color = tint, fontSize = 12.sp)
     }
 }
 
@@ -1303,42 +1407,56 @@ private fun VitaSeekBar(
             }
     ) {
         val r = 7.dp.toPx()
-        val trackH = 2.5.dp.toPx()
+        val trackH = 3.dp.toPx()
         val cy = size.height / 2f
         val top = cy - trackH / 2f
         val x = r + fraction.coerceIn(0f, 1f) * (size.width - 2f * r)
         val pill = CornerRadius(trackH / 2f)
+        val limeC = Color(0xFFD2F66A)
 
-        // 未再生トラック (暗い半透明)
+        // 未再生トラック (すりガラス風の溝)
         drawRoundRect(
-            Brush.verticalGradient(listOf(Color(0x66401078), Color(0x44FFFFFF)), startY = top, endY = top + trackH),
+            Brush.verticalGradient(listOf(Color(0x55280A50), Color(0x44FFFFFF)), startY = top, endY = top + trackH),
             topLeft = Offset(0f, top),
             size = Size(size.width, trackH),
             cornerRadius = pill,
         )
-        // 再生済みトラック (明るい黄緑)
-        drawRoundRect(
-            Brush.verticalGradient(listOf(Color(0xFFF6FFD0), Color(0xFFB4DE46)), startY = top, endY = top + trackH),
-            topLeft = Offset(0f, top),
-            size = Size(x, trackH),
-            cornerRadius = pill,
-        )
-        // つまみ (光る玉)
-        // つまみのまわりの淡い光
-        drawCircle(Color(0x55D8FF70), radius = r * 1.7f, center = Offset(x, cy))
-        drawCircle(Color(0x44000000), radius = r + 0.5.dp.toPx(), center = Offset(x, cy + 1.dp.toPx()))
+        if (x > 1f) {
+            // 再生済みトラックのにじむ光
+            blurRect(limeC.copy(alpha = 0.55f), 0f, cy - 4.dp.toPx(), x, 8.dp.toPx(), 4.dp.toPx(), 9.dp.toPx())
+            blurRect(Color(0xFFF6FFC0).copy(alpha = 0.45f), 0f, cy - 1.5.dp.toPx(), x, 3.dp.toPx(), 2.dp.toPx(), 3.dp.toPx())
+            // 再生済みトラック本体
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(Color(0xFF9BCB2E), Color(0xFFF2FFB0)), startX = 0f, endX = x),
+                topLeft = Offset(0f, top),
+                size = Size(x, trackH),
+                cornerRadius = pill,
+            )
+        }
+        // つまみのまわりの大きなぼんやりした光
         drawCircle(
             Brush.radialGradient(
-                listOf(Color(0xFFF4FFB4), Color(0xFFB6E23C), Color(0xFF6E9E1C)),
+                listOf(limeC.copy(alpha = 0.85f), limeC.copy(alpha = 0.30f), Color.Transparent),
+                center = Offset(x, cy),
+                radius = r * 3.4f,
+            ),
+            radius = r * 3.4f,
+            center = Offset(x, cy),
+        )
+        // 玉
+        drawCircle(Color(0x44000000), radius = r + 0.5.dp.toPx(), center = Offset(x, cy + 1.2.dp.toPx()))
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color(0xFFFAFFD0), Color(0xFFC4EC54), Color(0xFF7FAE22)),
                 center = Offset(x - r * 0.3f, cy - r * 0.35f),
-                radius = r * 1.4f,
+                radius = r * 1.5f,
             ),
             radius = r,
             center = Offset(x, cy),
         )
-        drawCircle(Color.White.copy(alpha = 0.75f), radius = r, center = Offset(x, cy), style = Stroke(1.dp.toPx()))
+        drawCircle(Color.White.copy(alpha = 0.85f), radius = r, center = Offset(x, cy), style = Stroke(1.dp.toPx()))
         drawOval(
-            Color.White.copy(alpha = 0.6f),
+            Color.White.copy(alpha = 0.7f),
             topLeft = Offset(x - r * 0.55f, cy - r * 0.82f),
             size = Size(r * 1.1f, r * 0.7f),
         )
@@ -1360,6 +1478,9 @@ private fun PlayerScreen(
     progress: State<Float>,
     onEqualizer: () -> Unit,
     onArtSlot: (Rect) -> Unit,
+    onArtist: (Song) -> Unit,
+    onAlbum: (Song) -> Unit,
+    onAddPlaylist: (Song) -> Unit,
 ) {
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
@@ -1382,12 +1503,18 @@ private fun PlayerScreen(
 
     val info: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
-            Text(face.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                face.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onClick = { onArtist(face) }),
+            )
             Text(
                 face.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, velocity = 40.dp),
             )
-            Text(face.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                face.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onClick = { onAlbum(face) }),
+            )
         }
     }
 
@@ -1416,7 +1543,7 @@ private fun PlayerScreen(
 
     val controls: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlossButton(Modifier.weight(1f), enabled = state.hasPrevious, onClick = { pc.previous() }) { TransportIcon(Transport.Prev) }
+            GlossButton(Modifier.weight(1f), enabled = state.hasPrevious, onClick = { if (UiSettings.restartOnPrev) pc.previous() else pc.previousItem() }) { TransportIcon(Transport.Prev) }
             GlossButton(Modifier.weight(1f), onClick = { pc.togglePlay() }) {
                 TransportIcon(if (state.isPlaying) Transport.Pause else Transport.Play)
             }
@@ -1426,13 +1553,14 @@ private fun PlayerScreen(
 
     val extras: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ExtraButton(Icons.Filled.GraphicEq, R.string.equalizer, false) { onEqualizer() }
-            ExtraButton(Icons.Filled.Shuffle, R.string.shuffle, state.shuffle) { pc.toggleShuffle() }
+            ExtraButton(Icons.Filled.GraphicEq, stringResource(R.string.equalizer), false) { onEqualizer() }
+            ExtraButton(Icons.Filled.Shuffle, stringResource(R.string.shuffle), state.shuffle) { pc.toggleShuffle() }
             ExtraButton(
                 if (state.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                R.string.repeat,
+                stringResource(R.string.repeat),
                 state.repeat != Player.REPEAT_MODE_OFF,
             ) { pc.cycleRepeat() }
+            ExtraButton(Icons.Filled.PlaylistAdd, "追加", false) { onAddPlaylist(face) }
         }
     }
 
@@ -1578,4 +1706,306 @@ private fun EqualizerDialog(onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+
+// ---------------------------------------------------------------- 一覧のスライダー / 設定 / プレイリスト
+
+/** スクロールバー代わりのスライダー付きリスト。右端のつまみを動かして一気に移動できる。 */
+@Composable
+private fun VitaList(content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 130.dp), content = content)
+        ListSlider(state, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val total = state.layoutInfo.totalItemsCount
+    val visible = state.layoutInfo.visibleItemsInfo.size
+    if (total <= visible + 1 || visible == 0) return
+    var dragging by remember { mutableStateOf(false) }
+    val active = dragging || state.isScrollInProgress
+    val alpha by animateFloatAsState(if (active) 1f else 0.35f, tween(250), label = "sliderA")
+    val maxIdx = (total - visible).coerceAtLeast(1)
+    val frac = (state.firstVisibleItemIndex.toFloat() / maxIdx).coerceIn(0f, 1f)
+    fun jump(y: Float, h: Float) {
+        val f = (y / h).coerceIn(0f, 1f)
+        scope.launch { state.scrollToItem((f * maxIdx).roundToInt()) }
+    }
+    Box(
+        modifier
+            .fillMaxHeight()
+            .width(30.dp)
+            .padding(vertical = 10.dp)
+            .pointerInput(maxIdx) {
+                detectTapGestures { o -> jump(o.y, size.height.toFloat()) }
+            }
+            .pointerInput(maxIdx) {
+                detectDragGestures(
+                    onDragStart = { o ->
+                        dragging = true
+                        jump(o.y, size.height.toFloat())
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                ) { c, _ ->
+                    c.consume()
+                    jump(c.position.y, size.height.toFloat())
+                }
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
+            val tw = if (active) 8.dp.toPx() else 5.dp.toPx()
+            val th = 46.dp.toPx()
+            val cx = size.width - 8.dp.toPx()
+            // 細い溝
+            drawRoundRect(
+                Color(0x33FFFFFF),
+                topLeft = Offset(cx - 1.dp.toPx(), 0f),
+                size = Size(2.dp.toPx(), size.height),
+                cornerRadius = CornerRadius(1.dp.toPx()),
+            )
+            val ty = frac * (size.height - th)
+            blurRect(Color(0x88FFFFFF), cx - tw / 2f, ty, tw, th, tw / 2f, 6.dp.toPx())
+            drawRoundRect(
+                Brush.verticalGradient(listOf(Color(0xF2FFFFFF), Color(0xAAE6C8FF)), startY = ty, endY = ty + th),
+                topLeft = Offset(cx - tw / 2f, ty),
+                size = Size(tw, th),
+                cornerRadius = CornerRadius(tw / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .offset(x = (-26).dp, y = 20.dp)
+            .size(92.dp)
+            .dropButton(46.dp, true, onClick),
+    ) {
+        Icon(
+            Icons.Filled.Settings, null, tint = Color.White,
+            modifier = Modifier.align(Alignment.Center).offset(x = 13.dp, y = (-9).dp).size(32.dp),
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
+    HorizontalDivider(color = Color(0x40FFFFFF))
+}
+
+@Composable
+private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(label, color = Color.White, fontSize = 15.sp)
+            Spacer(Modifier.weight(1f))
+            Text(text, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+        }
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Lime, activeTrackColor = Lime, inactiveTrackColor = Color(0x44FFFFFF),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = Color.White),
+        )
+    }
+}
+
+@Composable
+private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: Int, onPick: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, color = Color.White, fontSize = 15.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for ((_, c) in colors) {
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(c))
+                        .border(if (c == selected) 3.dp else 1.dp, if (c == selected) Color.White else Color(0x66FFFFFF), CircleShape)
+                        .clickable { onPick(c) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(pc: PlayerController) {
+    val sleepAt by pc.sleepAt.collectAsState()
+    var sleepSel by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Header("設定")
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 130.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SectionTitle("ガラスの質感")
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Prev) }
+                GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Play) }
+                GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Next) }
+            }
+            SettingSlider("透明度 (大きいほど濃い)", UiSettings.opacity, 0f..1f, "${(UiSettings.opacity * 100).roundToInt()}%") {
+                UiSettings.opacity = it; UiSettings.save()
+            }
+            SettingSlider("屈折 (光のにじみ)", UiSettings.refraction, 0f..1f, "${(UiSettings.refraction * 100).roundToInt()}%") {
+                UiSettings.refraction = it; UiSettings.save()
+            }
+            SettingSlider("反射光の強さ", UiSettings.reflection, 0f..1f, "${(UiSettings.reflection * 100).roundToInt()}%") {
+                UiSettings.reflection = it; UiSettings.save()
+            }
+            SettingSwitch("縁の光 (枠)", UiSettings.border) { UiSettings.border = it; UiSettings.save() }
+            SwatchRow(
+                "ボタンの色",
+                listOf(
+                    "パープル" to 0xFFC890F8.toInt(), "ブルー" to 0xFF78AEFF.toInt(), "ピンク" to 0xFFFF88CC.toInt(),
+                    "グリーン" to 0xFF78E4A8.toInt(), "オレンジ" to 0xFFFFB868.toInt(), "ホワイト" to 0xFFFFFFFF.toInt(),
+                ),
+                UiSettings.tint,
+            ) { UiSettings.tint = it; UiSettings.save() }
+            SwatchRow(
+                "反射光の色",
+                listOf(
+                    "ホワイト" to 0xFFFFFFFF.toInt(), "ブルー" to 0xFFB8E4FF.toInt(), "ピンク" to 0xFFFFC0EC.toInt(),
+                    "ゴールド" to 0xFFFFE9A0.toInt(), "ミント" to 0xFFC0FFE0.toInt(),
+                ),
+                UiSettings.glow,
+            ) { UiSettings.glow = it; UiSettings.save() }
+            TextButton(onClick = { UiSettings.resetGlass() }) { Text("ガラスの設定を初期値に戻す", color = Lime) }
+
+            SectionTitle("再生画面")
+            SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
+            SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }
+            SettingSwitch("前後のジャケットを表示", UiSettings.sides) { UiSettings.sides = it; UiSettings.save() }
+            SettingSwitch("「前へ」で3秒以降は曲の頭に戻る", UiSettings.restartOnPrev) { UiSettings.restartOnPrev = it; UiSettings.save() }
+            SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
+                UiSettings.fling = it; UiSettings.save()
+            }
+            SettingSlider("最小化したジャケットの角度", UiSettings.thumbAngle, 0f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
+                UiSettings.thumbAngle = it; UiSettings.save()
+            }
+
+            SectionTitle("スリープタイマー")
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, min) in listOf("オフ" to 0, "15分" to 15, "30分" to 30, "60分" to 60, "90分" to 90)) {
+                    val sel = sleepSel == min
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (sel) Lime else Color(0x33FFFFFF))
+                            .clickable {
+                                sleepSel = min
+                                pc.setSleepTimer(min)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text(label, color = if (sel) Color(0xFF2A1060) else Color.White, fontSize = 14.sp) }
+                }
+            }
+            if (sleepAt > 0L) {
+                val fmtT = java.text.SimpleDateFormat("HH:mm", Locale.JAPAN).format(java.util.Date(sleepAt))
+                Text("$fmtT に再生を止めます", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsScreen(lib: Library, onOpen: (Playlist) -> Unit, onNew: () -> Unit, onLong: (Playlist) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Header("プレイリスト")
+        VitaList {
+            item(key = "new") {
+                VitaRow("新しいプレイリスト", null, index = 0, onClick = onNew) { MenuIcon(Icons.Filled.PlaylistAdd) }
+            }
+            itemsIndexed(PlaylistStore.lists, key = { _, p -> p.id }) { i, p ->
+                val first = p.songIds.firstNotNullOfOrNull { lib.byId[it] }
+                VitaRow(
+                    p.name, "${p.songIds.count { it in lib.byId }} 曲", index = i + 1,
+                    onLongClick = { onLong(p) }, onClick = { onOpen(p) },
+                ) {
+                    if (first != null) Art(first, 160, Modifier.size(56.dp)) else MenuIcon(Icons.Filled.QueueMusic)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceDialog(title: String, options: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+        title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((label, action) in options) {
+                    TextButton(onClick = action, modifier = Modifier.fillMaxWidth()) {
+                        Text(label, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { onOk(text); onDismiss() }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+    )
+}
+
+@Composable
+private fun AddToPlaylistDialog(song: Song, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var creating by remember { mutableStateOf(false) }
+    if (creating) {
+        NameDialog("新しいプレイリスト", "", onDismiss) {
+            PlaylistStore.create(ctx, it, song.id)
+            android.widget.Toast.makeText(ctx, "プレイリストに追加しました", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    } else {
+        val opts = buildList<Pair<String, () -> Unit>> {
+            add("＋ 新しいプレイリスト" to { creating = true })
+            for (pl in PlaylistStore.lists) {
+                add(pl.name to {
+                    PlaylistStore.add(ctx, pl.id, song.id)
+                    android.widget.Toast.makeText(ctx, "「${pl.name}」に追加しました", android.widget.Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                })
+            }
+        }
+        ChoiceDialog("プレイリストに追加", opts, onDismiss)
+    }
 }
