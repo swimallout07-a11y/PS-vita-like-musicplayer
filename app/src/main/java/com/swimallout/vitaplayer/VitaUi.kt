@@ -2260,77 +2260,84 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val dens = LocalDensity.current
     val tail = with(dens) { 11.dp.toPx() }
     val margin = with(dens) { 12.dp.toPx() }
-    val gap = with(dens) { 14.dp.toPx() }
+    val gap = with(dens) { 10.dp.toPx() }
     val radius = with(dens) { 14.dp.toPx() }
+    val stroke = with(dens) { 2.dp.toPx() }
     val topLimit = WindowInsets.statusBars.getTop(dens) + margin
-    var tailX by remember { mutableFloatStateOf(0f) }
-    var tailDown by remember { mutableStateOf(true) } // true: 吹き出しが指の上にあり、しっぽが下向き
-    androidx.compose.ui.layout.Layout(
-        content = {
-            Box(
+    var sz by remember { mutableStateOf(IntSize.Zero) }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { close() } }
+    ) {
+        val sw = constraints.maxWidth.toFloat()
+        val sh = constraints.maxHeight.toFloat()
+        // 吹き出しの左上位置としっぽの向き (測定後に決まる)
+        fun px(): Float = (anchor.x - sz.width / 2f).coerceIn(margin, maxOf(margin, sw - sz.width - margin))
+        fun above(): Boolean = anchor.y - gap - sz.height + tail >= topLimit
+        fun py(): Float =
+            if (above()) anchor.y - gap - sz.height + tail
+            else minOf(anchor.y + gap - tail, maxOf(0f, sh - sz.height - margin))
+        Box(
+            Modifier
+                .offset { IntOffset(px().toInt(), py().toInt()) }
+                .onSizeChanged { sz = it }
+                .graphicsLayer {
+                    alpha = if (sz.width == 0) 0f else p
+                    scaleX = 0.8f + 0.2f * p
+                    scaleY = 0.8f + 0.2f * p
+                    transformOrigin = TransformOrigin(
+                        ((anchor.x - px()) / maxOf(1f, sz.width.toFloat())).coerceIn(0f, 1f),
+                        if (above()) 1f else 0f,
+                    )
+                }
+                .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    val top = tail
+                    val bottom = h - tail
+                    val down = above()
+                    val tipX = (anchor.x - px()).coerceIn(radius, w - radius)
+                    val tx = tipX.coerceIn(radius + tail, w - radius - tail)
+                    val r = radius
+                    val path = Path().apply {
+                        moveTo(r, top)
+                        if (!down) { lineTo(tx - tail, top); lineTo(tipX, 0f); lineTo(tx + tail, top) }
+                        lineTo(w - r, top)
+                        arcTo(Rect(w - 2 * r, top, w, top + 2 * r), -90f, 90f, false)
+                        lineTo(w, bottom - r)
+                        arcTo(Rect(w - 2 * r, bottom - 2 * r, w, bottom), 0f, 90f, false)
+                        if (down) { lineTo(tx + tail, bottom); lineTo(tipX, h); lineTo(tx - tail, bottom) }
+                        lineTo(r, bottom)
+                        arcTo(Rect(0f, bottom - 2 * r, 2 * r, bottom), 90f, 90f, false)
+                        lineTo(0f, top + r)
+                        arcTo(Rect(0f, top, 2 * r, top + 2 * r), 180f, 90f, false)
+                        close()
+                    }
+                    drawPath(path, Color(0xF014101C))
+                    drawPath(path, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
+                }
+                .padding(vertical = 11.dp)
+                .pointerInput(Unit) { detectTapGestures { } }
+        ) {
+            Column(
                 Modifier
-                    .graphicsLayer {
-                        alpha = p
-                        scaleX = 0.8f + 0.2f * p
-                        scaleY = 0.8f + 0.2f * p
-                        transformOrigin = TransformOrigin((tailX / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f), if (tailDown) 1f else 0f)
-                    }
-                    .drawBehind {
-                        val top = tail
-                        val bottom = size.height - tail
-                        val body = Path().apply {
-                            addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, top, size.width, bottom, CornerRadius(radius, radius)))
-                        }
-                        val tri = Path().apply {
-                            val tx = tailX.coerceIn(radius + tail, size.width - radius - tail)
-                            if (tailDown) {
-                                moveTo(tx - tail, bottom - 1f); lineTo(tailX.coerceIn(radius, size.width - radius), size.height); lineTo(tx + tail, bottom - 1f)
-                            } else {
-                                moveTo(tx - tail, top + 1f); lineTo(tailX.coerceIn(radius, size.width - radius), 0f); lineTo(tx + tail, top + 1f)
-                            }
-                            close()
-                        }
-                        val both = Path.combine(androidx.compose.ui.graphics.PathOperation.Union, body, tri)
-                        drawPath(both, Color(0xF014101C))
-                        drawPath(both, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2.dp.toPx()))
-                    }
-                    .padding(vertical = 11.dp)
-                    .pointerInput(Unit) { detectTapGestures { } }
+                    .widthIn(min = 170.dp, max = 260.dp)
+                    .clip(RoundedCornerShape(12.dp))
             ) {
-                Column(
-                    Modifier
-                        .widthIn(min = 170.dp, max = 260.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                ) {
-                    options.forEachIndexed { i, (label, action) ->
-                        if (i > 0) HorizontalDivider(color = Color(0x33FFFFFF))
-                        val src = remember { MutableInteractionSource() }
-                        val lit by rememberHold(src)
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
-                                .clickable(interactionSource = src, indication = null) { close(action) }
-                                .padding(horizontal = 18.dp, vertical = 13.dp)
-                        ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
+                options.forEachIndexed { i, (label, action) ->
+                    if (i > 0) HorizontalDivider(color = Color(0x33FFFFFF))
+                    val src = remember { MutableInteractionSource() }
+                    val lit by rememberHold(src)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
+                            .clickable(interactionSource = src, indication = null) { close(action) }
+                            .padding(horizontal = 18.dp, vertical = 13.dp)
+                    ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
-        },
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { close() } },
-    ) { measurables, c ->
-        val pl = measurables[0].measure(
-            androidx.compose.ui.unit.Constraints(maxWidth = (c.maxWidth - 2 * margin).toInt().coerceAtLeast(0), maxHeight = c.maxHeight)
-        )
-        val w = pl.width.toFloat()
-        val h = pl.height.toFloat()
-        val x = (anchor.x - w / 2f).coerceIn(margin, (c.maxWidth - w - margin).coerceAtLeast(margin))
-        val above = anchor.y - gap - h + tail >= topLimit
-        val y = if (above) anchor.y - gap - h + tail else (anchor.y + gap - tail).coerceAtMost((c.maxHeight - h - margin).coerceAtLeast(0f))
-        tailDown = above
-        tailX = anchor.x - x
-        layout(c.maxWidth, c.maxHeight) { pl.place(x.toInt(), y.toInt()) }
+        }
     }
 }
