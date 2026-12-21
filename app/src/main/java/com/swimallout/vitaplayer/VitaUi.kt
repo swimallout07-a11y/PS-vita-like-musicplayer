@@ -306,22 +306,35 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     val entries = state.entries
     val frontV = anchor + slideVal.roundToInt()
     val frontSong = entries.firstOrNull { it.v == frontV }?.let { library?.byId?.get(it.id) } ?: current
+    // 指で動かしている間は true。離したあとは glideTarget (通し番号) へなめらかに寄せる。
+    // 切り替えが重なっても、そのつど「今の位置」から目標へ動き直すので、瞬間移動しない。
+    var dragging by remember { mutableStateOf(false) }
+    var glideTarget by remember { mutableIntStateOf(0) }
+    val dragA0 = remember { floatArrayOf(0f) }
     LaunchedEffect(state.mediaId, state.curV) {
         if (state.mediaId == null) return@LaunchedEffect
         if (!anchorReady) {
             anchor = state.curV
             slideVal = 0f
+            glideTarget = state.curV
             anchorReady = true
             return@LaunchedEffect
         }
-        if (anchor != state.curV) {
-            val d = (state.curV - anchor).toFloat()
-            if (screen == Screen.Player && abs(d) <= 2f) {
-                animate(slideVal, d, animationSpec = tween(380, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
-            }
-            anchor = state.curV
-            slideVal = 0f
+        glideTarget = state.curV
+    }
+    LaunchedEffect(glideTarget, dragging, anchorReady) {
+        if (!anchorReady || dragging) return@LaunchedEffect
+        val t = glideTarget
+        val from = anchor + slideVal
+        val dist = abs(t - from)
+        if (screen == Screen.Player && dist > 0.001f) {
+            animate(
+                from, t.toFloat(),
+                animationSpec = tween(minOf(1300, (260 + dist * 55).toInt()), easing = FastOutSlowInEasing),
+            ) { v, _ -> slideVal = v - anchor }
         }
+        anchor = t
+        slideVal = 0f
     }
     LaunchedEffect(state.mediaId) { flipped = false }
     LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
@@ -561,11 +574,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     val sc = if (portrait) lerp(1f, 0.78f, near) else lerp(1f, 0.86f, near)
                     val sidePx = w * sc
                     val far = (ap - 1f).coerceAtLeast(0f)
-                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.14f) * w * spread else 0f
+                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.085f) * w * spread else 0f
                     val dy = if (portrait) 0f else sgn * (near * 0.34f + far * 0.10f) * w * spread
                     // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
-                    val fade = (2.4f - ap).coerceIn(0f, 1f)
+                    val fade = (2.2f - ap).coerceIn(0f, 1f)
                     val alpha = (1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)
                     val isCur = e.v == state.curV
                     ArtWithReflection(
@@ -600,30 +613,14 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f) {
                 val stepPx by rememberUpdatedState(if (portrait) pr.width * 0.55f else pr.width * 0.5f)
                 val slopThreshold = with(density) { 72.dp.toPx() }
-                fun settle(to: Float, ms: Int = 220, then: () -> Unit = {}) {
-                    scope.launch {
-                        animate(slideVal, to, animationSpec = tween(ms, easing = FastOutSlowInEasing)) { v, _ -> slideVal = v }
-                        then()
-                    }
-                }
                 fun finish(axis: Int, tx: Float, ty: Float, vel: Float) {
                     val skipAxis = if (portrait) 1 else 2
                     if (axis == skipAxis) {
                         // ゆっくり動かしても何曲分でも進める。離した位置+勢いで、止まる曲を決める
-                        val raw = slideVal + vel * UiSettings.fling / 900f
-                        val target = raw.roundToInt().coerceIn(-state.beforeCount, state.afterCount)
-                        if (target != 0) {
-                            val dist = abs(target - slideVal)
-                            settle(target.toFloat(), minOf(1300, (200 + dist * 55).toInt())) {
-                                pc.skipBy(target)
-                                scope.launch {
-                                    delay(1500)
-                                    if (state.curV == anchor && slideVal != 0f) settle(0f)
-                                }
-                            }
-                        } else {
-                            settle(0f)
-                        }
+                        val raw = anchor + slideVal + vel * UiSettings.fling / 900f
+                        val t = raw.roundToInt().coerceIn(state.curV - state.beforeCount, state.curV + state.afterCount)
+                        glideTarget = t
+                        if (t != state.curV) pc.skipBy(t - state.curV)
                     } else if (axis != 0) {
                         if (portrait) {
                             if (ty > slopThreshold) {
@@ -639,6 +636,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             }
                         }
                     }
+                    dragging = false
                 }
                 Box(
                     Modifier
@@ -664,6 +662,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     ty = 0f
                                     axis = 0
                                     tracker.resetTracking()
+                                    dragA0[0] = anchor + slideVal
+                                    dragging = true
                                 },
                                 onDragEnd = { finish(axis, tx, ty, endVel()) },
                                 onDragCancel = { finish(axis, tx, ty, 0f) },
@@ -672,8 +672,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 tx += drag.x
                                 ty += drag.y
                                 if (axis == 0 && (abs(tx) > slop || abs(ty) > slop)) axis = if (abs(tx) > abs(ty)) 1 else 2
-                                if (portrait && axis == 1) slideVal = (-tx / stepPx).coerceIn(-state.beforeCount.toFloat(), state.afterCount.toFloat())
-                                if (!portrait && axis == 2) slideVal = (-ty / stepPx).coerceIn(-state.beforeCount.toFloat(), state.afterCount.toFloat())
+                                if ((portrait && axis == 1) || (!portrait && axis == 2)) {
+                                    val dd = if (portrait) tx else ty
+                                    val aa = (dragA0[0] - dd / stepPx).coerceIn(
+                                        (state.curV - state.beforeCount).toFloat(), (state.curV + state.afterCount).toFloat(),
+                                    )
+                                    slideVal = aa - anchor
+                                }
                                 if (axis != 0) change.consume()
                             }
                         }
