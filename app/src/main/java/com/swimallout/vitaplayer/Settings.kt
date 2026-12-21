@@ -31,6 +31,7 @@ object UiSettings {
     var fling by mutableFloatStateOf(1f)
     var restartOnPrev by mutableStateOf(true)
     var thumbAngle by mutableFloatStateOf(25f)
+    var frontSize by mutableFloatStateOf(1.15f)
 
     // 動く背景
     var bgAnim by mutableStateOf(true)
@@ -56,6 +57,7 @@ object UiSettings {
         fling = p.getFloat("fling", fling)
         restartOnPrev = p.getBoolean("restartOnPrev", restartOnPrev)
         thumbAngle = p.getFloat("thumbAngle", thumbAngle)
+        frontSize = p.getFloat("frontSize", frontSize)
         bgAnim = p.getBoolean("bgAnim", bgAnim)
         bgSpeed = p.getFloat("bgSpeed", bgSpeed)
         bgBright = p.getFloat("bgBright", bgBright)
@@ -66,7 +68,7 @@ object UiSettings {
             ?.putFloat("opacity", opacity)?.putFloat("refraction", refraction)?.putFloat("reflection", reflection)
             ?.putBoolean("border", border)?.putInt("tint", tint)?.putInt("glow", glow)
             ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
-            ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)
+            ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)?.putFloat("frontSize", frontSize)
             ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)
             ?.apply()
     }

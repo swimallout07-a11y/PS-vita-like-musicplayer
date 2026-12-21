@@ -1722,9 +1722,10 @@ private fun PlayerScreen(
         val topPad = 12.dp
         val artSize = if (landscape) {
             // ジャケットの下端が戻るボタン (左下) に重ならないよう、下に 76dp の余白を残す
-            maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
+            val base = maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
+            minOf(base * UiSettings.frontSize, maxHeight - topPad - 76.dp).coerceAtLeast(100.dp)
         } else {
-            minOf(maxWidth * 0.58f, maxHeight * 0.30f)
+            minOf(minOf(maxWidth * 0.58f, maxHeight * 0.30f) * UiSettings.frontSize, maxWidth * 0.92f)
         }
         // ジャケット本体は画面の外側 (VitaRoot) が描く。ここでは置き場所だけ確保して位置を伝える
         val slot = Modifier
@@ -2058,6 +2059,9 @@ private fun SettingsScreen(pc: PlayerController) {
             SettingSwitch("「前へ」で3秒以降は曲の頭に戻る", UiSettings.restartOnPrev) { UiSettings.restartOnPrev = it; UiSettings.save() }
             SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
                 UiSettings.fling = it; UiSettings.save()
+            }
+            SettingSlider("正面のジャケットの大きさ", UiSettings.frontSize, 0.7f..1.5f, String.format(Locale.US, "x%.2f", UiSettings.frontSize)) {
+                UiSettings.frontSize = it; UiSettings.save()
             }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
