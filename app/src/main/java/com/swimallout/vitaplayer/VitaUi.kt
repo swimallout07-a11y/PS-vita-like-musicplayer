@@ -2249,7 +2249,14 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shown = true }
     val p by animateFloatAsState(if (shown) 1f else 0f, tween(170, easing = FastOutSlowInEasing), label = "menu")
-    fun close(after: (() -> Unit)? = null) {
+    val openedAt = remember { System.currentTimeMillis() }
+    val mctx = androidx.compose.ui.platform.LocalContext.current
+    fun close(after: (() -> Unit)? = null, outside: Boolean = false) {
+        val el = System.currentTimeMillis() - openedAt
+        if (outside) {
+            android.widget.Toast.makeText(mctx, "DBG outside-close ${el}ms" + if (el < 500) " (ignored)" else "", android.widget.Toast.LENGTH_SHORT).show()
+            if (el < 500) return
+        }
         if (!shown) return
         shown = false
         scope.launch {
@@ -2288,7 +2295,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     }
     androidx.compose.ui.window.Popup(
         popupPositionProvider = provider,
-        onDismissRequest = { close() },
+        onDismissRequest = { close(outside = true) },
         properties = androidx.compose.ui.window.PopupProperties(focusable = true),
     ) {
         fun px(): Float = pxOf(sz.width)
