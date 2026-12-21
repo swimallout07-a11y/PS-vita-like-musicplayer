@@ -563,8 +563,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         if (current != null && granted && rootSize != IntSize.Zero) {
             val thumbW = with(density) { 72.dp.toPx() }
             val thumbH = thumbW * 1.3f
-            val thumbX = rootSize.width - with(density) { 30.dp.toPx() } - thumbW
-            val thumbY = rootSize.height - navB - with(density) { 10.dp.toPx() } - thumbH
+            val thumbX = rootSize.width - with(density) { 30.dp.toPx() } - thumbW + with(density) { UiSettings.thumbDx.dp.toPx() }
+            val thumbY = rootSize.height - navB - with(density) { 10.dp.toPx() } - thumbH + with(density) { UiSettings.thumbDy.dp.toPx() }
             val toBig = screen == Screen.Player && playerRect != null
             val p by animateFloatAsState(
                 targetValue = if (toBig) 1f else 0f,
@@ -604,6 +604,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         side = with(density) { sidePx.toDp() },
                         px = 480,
                         tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) else 0f),
+                        // 最小化したときは、ジャケットの右端を回転の軸にする
+                        pivotX = if (isCur) lerp(1f, 0.5f, p) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         flip = if (isCur) flipP else 0f,
@@ -1211,6 +1213,7 @@ private fun ArtWithReflection(
     side: Dp,
     px: Int = 640,
     tilt: Float = 12f,
+    pivotX: Float = 0.5f,
     rotZ: Float = 0f,
     reflection: Float = 0.3f,
     modifier: Modifier = Modifier,
@@ -1220,6 +1223,7 @@ private fun ArtWithReflection(
     val bmp = rememberArt(song, px)
     Column(
         modifier.graphicsLayer {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.5f)
             rotationY = tilt
             rotationZ = rotZ
             cameraDistance = 14f * density
@@ -2227,6 +2231,12 @@ private fun SettingsScreen(pc: PlayerController) {
             }
             SettingSlider("シークバー・ボタンの縦位置 (プラスで下へ)", UiSettings.controlsY, -80f..160f, "${UiSettings.controlsY.roundToInt()}dp") {
                 UiSettings.controlsY = it; UiSettings.save()
+            }
+            SettingSlider("最小化したジャケットの位置 左右 (プラスで右へ)", UiSettings.thumbDx, -250f..60f, "${UiSettings.thumbDx.roundToInt()}dp") {
+                UiSettings.thumbDx = it; UiSettings.save()
+            }
+            SettingSlider("最小化したジャケットの位置 上下 (プラスで下へ)", UiSettings.thumbDy, -400f..60f, "${UiSettings.thumbDy.roundToInt()}dp") {
+                UiSettings.thumbDy = it; UiSettings.save()
             }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
