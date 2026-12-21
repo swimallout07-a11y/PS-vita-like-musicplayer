@@ -2296,15 +2296,6 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
         Box(
             Modifier
                 .onSizeChanged { sz = it }
-                .graphicsLayer {
-                    alpha = p
-                    scaleX = 0.8f + 0.2f * p
-                    scaleY = 0.8f + 0.2f * p
-                    transformOrigin = TransformOrigin(
-                        ((anchor.x - px()) / maxOf(1f, sz.width.toFloat())).coerceIn(0f, 1f),
-                        if (above()) 1f else 0f,
-                    )
-                }
                 .drawBehind {
                     val w = size.width
                     val h = size.height
