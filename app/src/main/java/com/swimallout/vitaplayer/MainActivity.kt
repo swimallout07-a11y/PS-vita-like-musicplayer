@@ -18,6 +18,23 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        val crashFile = java.io.File(filesDir, "crash.txt")
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { crashFile.writeText(android.util.Log.getStackTraceString(e).take(3500)) } catch (_: Throwable) {}
+            prev?.uncaughtException(t, e)
+        }
+        if (crashFile.exists()) {
+            val txt = try { crashFile.readText() } catch (_: Throwable) { "" }
+            crashFile.delete()
+            if (txt.isNotBlank()) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("前回のエラー (スクリーンショットを送ってください)")
+                    .setMessage(txt)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
         player = PlayerController(this)
         setContent {
             VitaApp(player, resumeTick.intValue)

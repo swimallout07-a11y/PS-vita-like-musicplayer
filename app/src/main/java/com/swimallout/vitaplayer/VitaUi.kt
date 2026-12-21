@@ -347,6 +347,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     fun showMenu(opts: List<Pair<String, () -> Unit>>) {
         val at = lastTouch
+        android.widget.Toast.makeText(ctx, "DBG showMenu ${opts.size}", android.widget.Toast.LENGTH_SHORT).show()
         dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
     }
     fun addToPlaylist(songs: List<Song>) {
@@ -2265,6 +2266,10 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val stroke = with(dens) { 2.dp.toPx() }
     val topLimit = WindowInsets.statusBars.getTop(dens) + margin
     var sz by remember { mutableStateOf(IntSize.Zero) }
+    val dctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(sz) {
+        android.widget.Toast.makeText(dctx, "DBG menu sz=${sz.width}x${sz.height} at=${anchor.x.toInt()},${anchor.y.toInt()}", android.widget.Toast.LENGTH_SHORT).show()
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
