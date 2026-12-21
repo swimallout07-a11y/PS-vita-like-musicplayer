@@ -2276,8 +2276,8 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                         transformOrigin = TransformOrigin((tailX / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f), if (tailDown) 1f else 0f)
                     }
                     .drawBehind {
-                        val top = if (tailDown) 0f else tail
-                        val bottom = if (tailDown) size.height - tail else size.height
+                        val top = tail
+                        val bottom = size.height - tail
                         val body = Path().apply {
                             addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, top, size.width, bottom, CornerRadius(radius, radius)))
                         }
@@ -2294,13 +2294,12 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                         drawPath(both, Color(0xF014101C))
                         drawPath(both, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2.dp.toPx()))
                     }
-                    .padding(top = if (tailDown) 0.dp else 11.dp, bottom = if (tailDown) 11.dp else 0.dp)
+                    .padding(vertical = 11.dp)
                     .pointerInput(Unit) { detectTapGestures { } }
             ) {
                 Column(
                     Modifier
-                        .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
-                        .widthIn(min = 150.dp)
+                        .widthIn(min = 170.dp, max = 260.dp)
                         .clip(RoundedCornerShape(12.dp))
                 ) {
                     options.forEachIndexed { i, (label, action) ->
@@ -2328,8 +2327,8 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
         val w = pl.width.toFloat()
         val h = pl.height.toFloat()
         val x = (anchor.x - w / 2f).coerceIn(margin, (c.maxWidth - w - margin).coerceAtLeast(margin))
-        val above = anchor.y - gap - h >= topLimit
-        val y = if (above) anchor.y - gap - h else (anchor.y + gap).coerceAtMost((c.maxHeight - h - margin).coerceAtLeast(0f))
+        val above = anchor.y - gap - h + tail >= topLimit
+        val y = if (above) anchor.y - gap - h + tail else (anchor.y + gap - tail).coerceAtMost((c.maxHeight - h - margin).coerceAtLeast(0f))
         tailDown = above
         tailX = anchor.x - x
         layout(c.maxWidth, c.maxHeight) { pl.place(x.toInt(), y.toInt()) }
