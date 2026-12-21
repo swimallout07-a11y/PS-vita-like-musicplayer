@@ -2251,6 +2251,11 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val p by animateFloatAsState(if (shown) 1f else 0f, tween(170, easing = FastOutSlowInEasing), label = "menu")
     val openedAt = remember { System.currentTimeMillis() }
     val mctx = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(Unit) {
+        onDispose {
+            android.widget.Toast.makeText(mctx, "DBG menu disposed ${System.currentTimeMillis() - openedAt}ms shown=$shown", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     fun close(after: (() -> Unit)? = null, outside: Boolean = false) {
         val el = System.currentTimeMillis() - openedAt
         if (outside) {
@@ -2259,6 +2264,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
         }
         if (!shown) return
         shown = false
+        android.widget.Toast.makeText(mctx, "DBG close() called after ${el}ms outside=$outside after=${after != null}", android.widget.Toast.LENGTH_LONG).show()
         scope.launch {
             delay(180)
             onDismiss()
