@@ -1839,11 +1839,16 @@ private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib
         val i = entries.indexOfFirst { it.v == state.curV }
         if (i > 1) listState.scrollToItem(i - 1)
     }
+    // 行の識別は「曲」で行う (並べ替えのあと番号が振り直されても、行が飛ばないように)
+    val keys = run {
+        val seen = HashMap<Long, Int>()
+        order.map { e -> "${e.id}:${seen.merge(e.id, 1, Int::plus)}" }
+    }
     Column(Modifier.fillMaxSize()) {
         Header("再生リスト  ${entries.size}曲")
         Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 130.dp)) {
-                itemsIndexed(order, key = { _, e -> e.v }) { idx, e ->
+                itemsIndexed(order, key = { i, _ -> keys.getOrNull(i) ?: i }) { idx, e ->
                     val sg = lib.byId[e.id]
                     val isCur = e.v == state.curV
                     val isDrag = dragV == e.v

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -130,8 +131,17 @@ class PlayerController(context: Context) {
         else if (lo < first) c.addMediaItems(0, (lo until first).map { itemAt(it) })
     }
 
+    private var holdUntil = 0L
+    private val pubRunnable = Runnable { publish() }
+
     private fun publish() {
         val c = controller ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now < holdUntil) {
+            handler.removeCallbacks(pubRunnable)
+            handler.postDelayed(pubRunnable, holdUntil - now + 5)
+            return
+        }
         val cnt = c.mediaItemCount
         val ci = c.currentMediaItemIndex
         val list = ArrayList<Entry>()
@@ -261,14 +271,19 @@ class PlayerController(context: Context) {
 
     // ---- 再生リストの編集 ----
 
-    /** 現在の曲を動かさずに、前後の曲を作り直す。 */
+    /** 現在の曲を動かさずに、前後の曲だけを差し替える (途中経過を画面に出さないよう、少しのあいだ通知を保留する)。 */
     private fun refill(c: MediaController) {
         val cnt = c.mediaItemCount
         val ci = c.currentMediaItemIndex
-        if (cnt == 0 || ci !in 0 until cnt) return
-        if (ci + 1 < cnt) c.removeMediaItems(ci + 1, cnt)
-        if (ci > 0) c.removeMediaItems(0, ci)
-        rebalance(c)
+        if (cnt == 0 || ci !in 0 until cnt || source.isEmpty()) return
+        val vc = virt(c.getMediaItemAt(ci))
+        val lo = maxOf(floorV, vc - MAX_BEFORE)
+        val hi = hiOf(vc, c.repeatMode == Player.REPEAT_MODE_ALL)
+        holdUntil = SystemClock.uptimeMillis() + 200
+        val after = if (hi > vc) (vc + 1..hi).map { itemAt(it) } else emptyList()
+        c.replaceMediaItems(ci + 1, cnt, after)
+        val before = if (lo < vc) (lo until vc).map { itemAt(it) } else emptyList()
+        c.replaceMediaItems(0, ci, before)
         publish()
     }
 
