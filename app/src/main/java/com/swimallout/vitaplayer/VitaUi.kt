@@ -366,6 +366,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         val at = lastTouch
         dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
     }
+    fun playNextToast(songs: List<Song>) {
+        pc.playNext(songs)
+        android.widget.Toast.makeText(ctx, "次に再生します", android.widget.Toast.LENGTH_SHORT).show()
+    }
     fun addToPlaylist(songs: List<Song>) {
         if (songs.isEmpty()) return
         val ids = songs.map { it.id }
@@ -394,10 +398,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             "プレイリストに追加" to { addToPlaylist(listOf(song)) },
         )
     )
-    fun playNextToast(songs: List<Song>) {
-        pc.playNext(songs)
-        android.widget.Toast.makeText(ctx, "次に再生します", android.widget.Toast.LENGTH_SHORT).show()
-    }
     /** アーティスト・アルバム・プレイリストなど、まとまりを長押ししたときのメニュー。 */
     fun groupMenu(songs: List<Song>, extra: List<Pair<String, () -> Unit>> = emptyList()) {
         if (songs.isEmpty()) return
