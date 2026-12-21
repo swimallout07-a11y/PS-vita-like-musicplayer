@@ -1921,8 +1921,9 @@ private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib
                                                         else -> 0f
                                                     }
                                                     if (step != 0f) {
-                                                        listState.dispatchRawDelta(step)
-                                                        dragOffset += step
+                                                        // 実際に動いた分だけ指に合わせる (端で止まったときに行が飛ばないように)
+                                                        val moved = listState.dispatchRawDelta(step)
+                                                        dragOffset += moved
                                                     }
                                                 }
                                             }
