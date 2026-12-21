@@ -2251,20 +2251,10 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val p by animateFloatAsState(if (shown) 1f else 0f, tween(170, easing = FastOutSlowInEasing), label = "menu")
     val openedAt = remember { System.currentTimeMillis() }
     val mctx = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose {
-            android.widget.Toast.makeText(mctx, "DBG menu disposed ${System.currentTimeMillis() - openedAt}ms shown=$shown", android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
     fun close(after: (() -> Unit)? = null, outside: Boolean = false) {
         val el = System.currentTimeMillis() - openedAt
-        if (outside) {
-            android.widget.Toast.makeText(mctx, "DBG outside-close ${el}ms" + if (el < 500) " (ignored)" else "", android.widget.Toast.LENGTH_SHORT).show()
-            if (el < 500) return
-        }
         if (!shown) return
         shown = false
-        android.widget.Toast.makeText(mctx, "DBG close() called after ${el}ms outside=$outside after=${after != null}", android.widget.Toast.LENGTH_LONG).show()
         scope.launch {
             delay(180)
             onDismiss()
@@ -2279,10 +2269,6 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     val stroke = with(dens) { 2.dp.toPx() }
     val topLimit = WindowInsets.statusBars.getTop(dens) + margin
     var sz by remember { mutableStateOf(IntSize.Zero) }
-    val dctx = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(sz) {
-        android.widget.Toast.makeText(dctx, "DBG menu sz=${sz.width}x${sz.height} at=${anchor.x.toInt()},${anchor.y.toInt()}", android.widget.Toast.LENGTH_SHORT).show()
-    }
     val win = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val sw = win.width.toFloat()
     val sh = win.height.toFloat()
@@ -2309,6 +2295,15 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
         Box(
             Modifier
                 .onSizeChanged { sz = it }
+                .graphicsLayer {
+                    alpha = p
+                    scaleX = 0.8f + 0.2f * p
+                    scaleY = 0.8f + 0.2f * p
+                    transformOrigin = TransformOrigin(
+                        ((anchor.x - px()) / maxOf(1f, sz.width.toFloat())).coerceIn(0f, 1f),
+                        if (above()) 1f else 0f,
+                    )
+                }
                 .drawBehind {
                     val w = size.width
                     val h = size.height
@@ -2330,7 +2325,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                         arcTo(Rect(0f, bottom - 2 * r, 2 * r, bottom), 90f, 90f, false)
                         lineTo(0f, top + r)
                         arcTo(Rect(0f, top, 2 * r, top + 2 * r), 180f, 90f, false)
-                        close()
+                        this.close()
                     }
                     drawPath(path, Color(0xF014101C))
                     drawPath(path, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
