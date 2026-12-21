@@ -114,6 +114,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Settings
@@ -213,6 +215,7 @@ sealed interface Screen {
     data object Equalizer : Screen
     data object Settings : Screen
     data object Playlists : Screen
+    data object Queue : Screen
     data class PlaylistSongs(val id: Long, val title: String) : Screen
 }
 
@@ -385,6 +388,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         showMenu(opts)
     }
     fun showAdd(song: Song) = addToPlaylist(listOf(song))
+    fun showSong(song: Song) = showMenu(
+        listOf<Pair<String, () -> Unit>>(
+            "次に再生" to { playNextToast(listOf(song)) },
+            "プレイリストに追加" to { addToPlaylist(listOf(song)) },
+        )
+    )
+    fun playNextToast(songs: List<Song>) {
+        pc.playNext(songs)
+        android.widget.Toast.makeText(ctx, "次に再生します", android.widget.Toast.LENGTH_SHORT).show()
+    }
     /** アーティスト・アルバム・プレイリストなど、まとまりを長押ししたときのメニュー。 */
     fun groupMenu(songs: List<Song>, extra: List<Pair<String, () -> Unit>> = emptyList()) {
         if (songs.isEmpty()) return
@@ -398,6 +411,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     pc.playQueue(songs, kotlin.random.Random.nextInt(songs.size), true)
                     push(Screen.Player)
                 },
+                "次に再生" to { playNextToast(songs) },
                 "プレイリストに追加" to { addToPlaylist(songs) },
             ) + extra
         )
@@ -476,7 +490,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 is Screen.Songs -> {
                                     val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId) }
-                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, onLong = { idx -> showAdd(list[idx]) }) { index ->
+                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, onLong = { idx -> showSong(list[idx]) }) { index ->
                                         pc.playQueue(list, index)
                                         push(Screen.Player)
                                     }
@@ -490,6 +504,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     onAddPlaylist = { sg -> showAdd(sg) },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
+                                Screen.Queue -> QueueScreen(pc, state, lib)
                                 Screen.Settings -> SettingsScreen(pc)
                                 Screen.Playlists -> PlaylistsScreen(
                                     lib,
@@ -523,7 +538,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         onLong = { idx ->
                                             val (orig, sg) = pairs[idx]
                                             showMenu(
-                                                listOf("プレイリストから外す" to { PlaylistStore.removeSong(ctx, scr.id, orig) })
+                                                listOf(
+                                                    "次に再生" to { playNextToast(listOf(sg)) },
+                                                    "プレイリストから外す" to { PlaylistStore.removeSong(ctx, scr.id, orig) },
+                                                )
                                             )
                                         },
                                     ) { index ->
@@ -556,9 +574,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val pr = playerRect ?: Rect(thumbX, thumbY, thumbX + thumbW, thumbY + thumbH)
             val portrait = rootSize.height > rootSize.width
             val spread = if (portrait) p else 0f
-            val w = lerp(thumbW, pr.width, p)
+            val w = lerp(thumbW, pr.width * UiSettings.frontSize, p)
             val cx = lerp(thumbX + thumbW / 2f, pr.center.x, p)
-            val top = lerp(thumbY, pr.top, p)
+            val top = lerp(thumbY, pr.top - (UiSettings.frontSize - 1f) * pr.width * 0.4f, p)
 
             val lib2 = library
             val shown = entries.mapNotNull { e ->
@@ -645,7 +663,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             width = with(density) { (if (portrait) rootSize.width.toFloat() else pr.width).toDp() },
                             height = with(density) { pr.height.toDp() },
                         )
-                        .pointerInput(Unit) { detectTapGestures { flipped = !flipped } }
+                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { push(Screen.Queue) }, onTap = { flipped = !flipped }) }
                         .pointerInput(portrait) {
                             var tx = 0f
                             var ty = 0f
@@ -1513,12 +1531,34 @@ private fun GlossButton(
 @Composable
 private fun ExtraButton(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
     val tint = if (active) Lime else Color.White
+    val glow by animateFloatAsState(if (active) 1f else 0f, tween(260), label = "extraGlow")
     Column(
-        Modifier.vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        Modifier
+            .vitaPress(RoundedCornerShape(10.dp), 0.4f, onClick = onClick)
+            .drawBehind {
+                if (glow > 0.01f) {
+                    // シークバーの玉と同じ、黄緑のやわらかい発光
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Lime.copy(alpha = 0.55f * glow), Lime.copy(alpha = 0.18f * glow), Color.Transparent),
+                            center = Offset(size.width / 2f, 21.dp.toPx()),
+                            radius = 36.dp.toPx(),
+                        ),
+                        radius = 36.dp.toPx(),
+                        center = Offset(size.width / 2f, 21.dp.toPx()),
+                    )
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
-        Text(label, color = tint, fontSize = 12.sp)
+        Text(
+            label, color = tint, fontSize = 12.sp,
+            style = androidx.compose.ui.text.TextStyle(
+                shadow = if (active) androidx.compose.ui.graphics.Shadow(Lime.copy(alpha = 0.9f), blurRadius = 14f) else null,
+            ),
+        )
     }
 }
 
@@ -1722,10 +1762,9 @@ private fun PlayerScreen(
         val topPad = 12.dp
         val artSize = if (landscape) {
             // ジャケットの下端が戻るボタン (左下) に重ならないよう、下に 76dp の余白を残す
-            val base = maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
-            minOf(base * UiSettings.frontSize, maxHeight - topPad - 76.dp).coerceAtLeast(100.dp)
+            maxOf(120.dp, minOf(maxHeight - topPad - 76.dp, maxWidth * 0.40f))
         } else {
-            minOf(minOf(maxWidth * 0.58f, maxHeight * 0.30f) * UiSettings.frontSize, maxWidth * 0.92f)
+            minOf(maxWidth * 0.58f, maxHeight * 0.30f)
         }
         // ジャケット本体は画面の外側 (VitaRoot) が描く。ここでは置き場所だけ確保して位置を伝える
         val slot = Modifier
@@ -1745,7 +1784,7 @@ private fun PlayerScreen(
             ) {
                 Spacer(slot)
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().then(fadeMod),
+                    Modifier.weight(1f).fillMaxHeight().then(fadeMod).offset(y = UiSettings.controlsY.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
                     info()
@@ -1764,11 +1803,134 @@ private fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Spacer(slot)
-                Column(fadeMod, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(fadeMod.offset(y = UiSettings.controlsY.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     info()
                     seek()
                     controls()
                     extras()
+                }
+            }
+        }
+    }
+}
+
+/** 再生リスト: ダブルタップで開く。右端の ≡ を押したまま動かして並べ替え、× で外す。 */
+@Composable
+private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib: Library) {
+    val entries = state.entries
+    val order = remember { mutableStateListOf<PlayerController.Entry>() }
+    var dragV by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var dragFromV by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val rowPx = with(LocalDensity.current) { 72.dp.toPx() }
+    LaunchedEffect(entries) {
+        if (dragV == null) {
+            order.clear()
+            order.addAll(entries)
+        }
+    }
+    LaunchedEffect(Unit) {
+        val i = entries.indexOfFirst { it.v == state.curV }
+        if (i > 1) listState.scrollToItem(i - 1)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header("再生リスト  ${entries.size}曲")
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 130.dp)) {
+                itemsIndexed(order, key = { _, e -> e.v }) { idx, e ->
+                    val sg = lib.byId[e.id]
+                    val isCur = e.v == state.curV
+                    val isDrag = dragV == e.v
+                    Column(
+                        (if (isDrag) Modifier.zIndex(5f).graphicsLayer { translationY = dragOffset } else Modifier.animateItem())
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .background(
+                                    when {
+                                        isDrag -> androidx.compose.ui.graphics.SolidColor(Color(0x66FFFFFF))
+                                        isCur -> Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x26FFFFFF), Color(0x4DFFFFFF)))
+                                        else -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                    }
+                                )
+                                .clickable { pc.skipBy(idx - order.indexOfFirst { it.v == state.curV }) }
+                                .padding(start = 16.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Art(sg, 160, Modifier.size(56.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(sg?.title ?: "", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text((sg?.artist ?: "") + " / " + (sg?.album ?: ""), color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!isCur) {
+                                Box(
+                                    Modifier.size(48.dp).clickable { pc.removeEntry(e.v) },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Filled.Close, "外す", tint = Color.White, modifier = Modifier.size(24.dp)) }
+                                Box(
+                                    Modifier
+                                        .size(width = 52.dp, height = 72.dp)
+                                        .pointerInput(e.v) {
+                                            fun finish() {
+                                                val dv = dragV
+                                                if (dv != null) {
+                                                    val to = order.indexOfFirst { it.v == dv }
+                                                    if (to in entries.indices && entries[to].v != dragFromV) pc.moveEntry(dragFromV, entries[to].v)
+                                                }
+                                                dragV = null
+                                                dragOffset = 0f
+                                            }
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    dragFromV = e.v
+                                                    dragV = e.v
+                                                    dragOffset = 0f
+                                                },
+                                                onDragEnd = { finish() },
+                                                onDragCancel = { finish() },
+                                            ) { change, d ->
+                                                change.consume()
+                                                dragOffset += d.y
+                                                val cur = order.indexOfFirst { it.v == dragV }
+                                                if (cur < 0) return@detectDragGestures
+                                                if (dragOffset > rowPx / 2 && cur < order.lastIndex) {
+                                                    java.util.Collections.swap(order, cur, cur + 1)
+                                                    dragOffset -= rowPx
+                                                } else if (dragOffset < -rowPx / 2 && cur > 0) {
+                                                    java.util.Collections.swap(order, cur, cur - 1)
+                                                    dragOffset += rowPx
+                                                }
+                                                // 端に近づいたら自動でスクロール
+                                                val info = listState.layoutInfo
+                                                val row = info.visibleItemsInfo.firstOrNull { x -> x.key == dragV }
+                                                if (row != null) {
+                                                    val y = row.offset + dragOffset + rowPx / 2f
+                                                    val h = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+                                                    val step = when {
+                                                        y < rowPx * 0.8f -> -24f
+                                                        y > h - rowPx * 1.2f -> 24f
+                                                        else -> 0f
+                                                    }
+                                                    if (step != 0f) {
+                                                        listState.dispatchRawDelta(step)
+                                                        dragOffset += step
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Filled.DragHandle, "並べ替え", tint = Color.White, modifier = Modifier.size(28.dp)) }
+                            } else {
+                                Spacer(Modifier.width(100.dp))
+                            }
+                        }
+                        HorizontalDivider(color = Color(0x26FFFFFF))
+                    }
                 }
             }
         }
@@ -2062,6 +2224,9 @@ private fun SettingsScreen(pc: PlayerController) {
             }
             SettingSlider("正面のジャケットの大きさ", UiSettings.frontSize, 0.7f..1.5f, String.format(Locale.US, "x%.2f", UiSettings.frontSize)) {
                 UiSettings.frontSize = it; UiSettings.save()
+            }
+            SettingSlider("シークバー・ボタンの縦位置 (プラスで下へ)", UiSettings.controlsY, -80f..160f, "${UiSettings.controlsY.roundToInt()}dp") {
+                UiSettings.controlsY = it; UiSettings.save()
             }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
