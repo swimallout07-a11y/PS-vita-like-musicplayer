@@ -185,6 +185,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -347,7 +348,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     fun showMenu(opts: List<Pair<String, () -> Unit>>) {
         val at = lastTouch
-        android.widget.Toast.makeText(ctx, "DBG showMenu ${opts.size}", android.widget.Toast.LENGTH_SHORT).show()
         dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
     }
     fun addToPlaylist(songs: List<Song>) {
@@ -2270,25 +2270,34 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     LaunchedEffect(sz) {
         android.widget.Toast.makeText(dctx, "DBG menu sz=${sz.width}x${sz.height} at=${anchor.x.toInt()},${anchor.y.toInt()}", android.widget.Toast.LENGTH_SHORT).show()
     }
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { close() } }
+    val win = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val sw = win.width.toFloat()
+    val sh = win.height.toFloat()
+    fun pxOf(w: Int): Float = (anchor.x - w / 2f).coerceIn(margin, maxOf(margin, sw - w - margin))
+    fun aboveOf(h: Int): Boolean = anchor.y - gap - h + tail >= topLimit
+    fun pyOf(h: Int): Float =
+        if (aboveOf(h)) anchor.y - gap - h + tail
+        else minOf(anchor.y + gap - tail, maxOf(0f, sh - h - margin))
+    val provider = remember(anchor, sw, sh) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect, windowSize: IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: IntSize,
+            ): IntOffset = IntOffset(pxOf(popupContentSize.width).toInt(), pyOf(popupContentSize.height).toInt())
+        }
+    }
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = { close() },
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
     ) {
-        val sw = constraints.maxWidth.toFloat()
-        val sh = constraints.maxHeight.toFloat()
-        // 吹き出しの左上位置としっぽの向き (測定後に決まる)
-        fun px(): Float = (anchor.x - sz.width / 2f).coerceIn(margin, maxOf(margin, sw - sz.width - margin))
-        fun above(): Boolean = anchor.y - gap - sz.height + tail >= topLimit
-        fun py(): Float =
-            if (above()) anchor.y - gap - sz.height + tail
-            else minOf(anchor.y + gap - tail, maxOf(0f, sh - sz.height - margin))
+        fun px(): Float = pxOf(sz.width)
+        fun above(): Boolean = aboveOf(sz.height)
         Box(
             Modifier
-                .offset { IntOffset(px().toInt(), py().toInt()) }
                 .onSizeChanged { sz = it }
                 .graphicsLayer {
-                    alpha = if (sz.width == 0) 0f else p
+                    alpha = p
                     scaleX = 0.8f + 0.2f * p
                     scaleY = 0.8f + 0.2f * p
                     transformOrigin = TransformOrigin(
