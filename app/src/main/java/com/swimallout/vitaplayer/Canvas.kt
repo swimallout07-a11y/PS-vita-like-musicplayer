@@ -52,7 +52,8 @@ object CanvasStore {
         return dir(ctx).listFiles()?.size ?: 0
     }
 
-    fun set(ctx: Context, song: Song, uri: Uri): Boolean = try {
+    fun set(ctx: Context, song: Song, uri: Uri): Boolean {
+        return try {
         val tmp = File(dir(ctx), key(song) + ".tmp")
         ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
             ?: return false
@@ -61,8 +62,9 @@ object CanvasStore {
         val ok = tmp.renameTo(dst)
         version++
         ok
-    } catch (e: Exception) {
-        false
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun remove(ctx: Context, song: Song) {
