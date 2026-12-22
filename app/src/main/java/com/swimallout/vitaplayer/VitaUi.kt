@@ -362,6 +362,17 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
     }
+    var pendingCanvas by remember { mutableStateOf<Song?>(null) }
+    val canvasScope = rememberCoroutineScope()
+    val canvasPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val sg = pendingCanvas
+        if (uri != null && sg != null) {
+            canvasScope.launch {
+                val ok = withContext(Dispatchers.IO) { CanvasStore.set(ctx, sg, uri) }
+                android.widget.Toast.makeText(ctx, if (ok) "「${sg.album}」の動くジャケットを設定しました" else "設定できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     fun showMenu(opts: List<Pair<String, () -> Unit>>) {
         val at = lastTouch
         dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
@@ -391,7 +402,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
         showMenu(opts)
     }
-    fun showAdd(song: Song) = addToPlaylist(listOf(song))
+    fun canvasMenu(song: Song): List<Pair<String, () -> Unit>> = buildList {
+        add("動くジャケットを設定" to { pendingCanvas = song; canvasPicker.launch(arrayOf("video/*")) })
+        if (CanvasStore.fileOf(ctx, song) != null) add("動くジャケットを削除" to {
+            CanvasStore.remove(ctx, song)
+            android.widget.Toast.makeText(ctx, "削除しました", android.widget.Toast.LENGTH_SHORT).show()
+        })
+    }
+    fun showAdd(song: Song) = showMenu(
+        listOf<Pair<String, () -> Unit>>("プレイリストに追加" to { addToPlaylist(listOf(song)) }) + canvasMenu(song)
+    )
     fun showSong(song: Song) = showMenu(
         listOf<Pair<String, () -> Unit>>(
             "次に再生" to { playNextToast(listOf(song)) },
@@ -485,7 +505,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
-                                    onLong = { al -> groupMenu(lib.songsOf(null, al.albumId)) },
+                                    onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, ss.firstOrNull()?.let { canvasMenu(it) } ?: emptyList()) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 is Screen.Songs -> {
@@ -609,6 +629,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         flip = if (isCur) flipP else 0f,
+                        video = if (isCur && UiSettings.canvasOn && (UiSettings.canvasMini || p > 0.5f)) CanvasStore.fileOf(ctx, sg) else null,
+                        videoPlaying = !UiSettings.canvasPauseWithMusic || state.isPlaying,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
                             .zIndex(10f - ap)
@@ -1218,6 +1240,8 @@ private fun ArtWithReflection(
     reflection: Float = 0.3f,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
+    video: java.io.File? = null,
+    videoPlaying: Boolean = true,
     back: (@Composable () -> Unit)? = null,
 ) {
     val bmp = rememberArt(song, px)
@@ -1230,7 +1254,10 @@ private fun ArtWithReflection(
         }
     ) {
         if (flip <= 0.001f || back == null) {
-            Art(song, px, Modifier.size(side))
+            Box(Modifier.size(side)) {
+                Art(song, px, Modifier.fillMaxSize())
+                if (video != null) CanvasVideo(video, videoPlaying, Modifier.fillMaxSize())
+            }
         } else {
             // クルっと回って裏面 (ファイル情報) を見せる
             Box(
@@ -2246,6 +2273,18 @@ private fun SettingsScreen(pc: PlayerController) {
             }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
+            }
+
+            SectionTitle("動くジャケット")
+            SettingSwitch("動くジャケットを使う", UiSettings.canvasOn) { UiSettings.canvasOn = it; UiSettings.save() }
+            SettingSwitch("最小化したジャケットも動かす", UiSettings.canvasMini) { UiSettings.canvasMini = it; UiSettings.save() }
+            SettingSwitch("一時停止中は動画も止める", UiSettings.canvasPauseWithMusic) { UiSettings.canvasPauseWithMusic = it; UiSettings.save() }
+            val cctx = LocalContext.current
+            Text("登録済み: ${CanvasStore.count(cctx)}件 (アルバムごと。再生画面の「追加」かアルバム長押しから設定)", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+            if (CanvasStore.count(cctx) > 0) {
+                Text("すべて削除", color = Color(0xFFFF8A80), fontSize = 15.sp, modifier = Modifier.clickable {
+                    CanvasStore.clear(cctx)
+                }.padding(vertical = 8.dp))
             }
 
             SectionTitle("再生画面の背景")
