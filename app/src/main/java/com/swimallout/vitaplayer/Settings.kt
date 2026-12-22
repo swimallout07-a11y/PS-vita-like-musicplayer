@@ -41,6 +41,7 @@ object UiSettings {
     var bgSpeed by mutableFloatStateOf(1f)
     var bgBright by mutableFloatStateOf(1f)
     var canvasOn by mutableStateOf(true)
+    var canvasAuto by mutableStateOf(true)
     var canvasMini by mutableStateOf(true)
     var canvasPauseWithMusic by mutableStateOf(true)
 
@@ -71,6 +72,7 @@ object UiSettings {
         bgSpeed = p.getFloat("bgSpeed", bgSpeed)
         bgBright = p.getFloat("bgBright", bgBright)
         canvasOn = p.getBoolean("canvasOn", canvasOn)
+        canvasAuto = p.getBoolean("canvasAuto", canvasAuto)
         canvasMini = p.getBoolean("canvasMini", canvasMini)
         canvasPauseWithMusic = p.getBoolean("canvasPause", canvasPauseWithMusic)
     }
@@ -82,7 +84,7 @@ object UiSettings {
             ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
             ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)?.putFloat("frontSize", frontSize)?.putFloat("controlsY", controlsY)?.putFloat("thumbDx", thumbDx)?.putFloat("thumbDy", thumbDy)
             ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)
-            ?.putBoolean("canvasOn", canvasOn)?.putBoolean("canvasMini", canvasMini)?.putBoolean("canvasPause", canvasPauseWithMusic)
+            ?.putBoolean("canvasOn", canvasOn)?.putBoolean("canvasAuto", canvasAuto)?.putBoolean("canvasMini", canvasMini)?.putBoolean("canvasPause", canvasPauseWithMusic)
             ?.apply()
     }
 

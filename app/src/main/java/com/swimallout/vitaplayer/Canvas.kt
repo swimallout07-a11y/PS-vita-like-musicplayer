@@ -27,6 +27,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONObject
 
 /**
  * 動くジャケット: 端末内の動画ファイルをアルバムごとに登録して、ジャケットの代わりにループ再生する。
@@ -38,13 +42,16 @@ object CanvasStore {
         private set
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "canvas").apply { mkdirs() }
+
     private fun key(song: Song) = "a${song.albumId}.mp4"
 
     fun fileOf(ctx: Context, song: Song?): File? {
         if (song == null) return null
         @Suppress("UNUSED_EXPRESSION") version
         val f = File(dir(ctx), key(song))
-        return f.takeIf { it.isFile && it.length() > 0 }
+        if (f.isFile && f.length() > 0) return f
+        val u = File(dir(ctx), key(song) + ".url")
+        return u.takeIf { it.isFile && it.length() > 0 }
     }
 
     fun count(ctx: Context): Int {
@@ -67,8 +74,41 @@ object CanvasStore {
         }
     }
 
+    private val tried = java.util.Collections.synchronizedSet(HashSet<Long>())
+
+    /** Convxと同じ第三者サービス (koiiverse) に曲名などで問い合わせて、動くジャケットを自動取得する。認証情報は使わない。 */
+    fun fetchOnline(ctx: Context, song: Song): Boolean {
+        if (!tried.add(song.albumId)) return false
+        return try {
+            fun q(s: String) = URLEncoder.encode(s, "UTF-8")
+            val url = "https://artwork-reference.koiiverse.cloud/?s=${q(song.title)}&a=${q(song.group)}&al=${q(song.album)}" +
+                if (song.durationMs > 0) "&d=${song.durationMs / 1000}" else ""
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 30000
+            if (c.responseCode != 200) return false
+            val j = JSONObject(c.inputStream.bufferedReader().readText())
+            val v = j.optString("animated").ifBlank { j.optString("videoUrl") }
+            if (v.isBlank() || v == "null") return false
+            if (v.substringBefore('?').endsWith(".m3u8")) {
+                File(dir(ctx), key(song) + ".url").writeText(v)
+            } else {
+                val tmp = File(dir(ctx), key(song) + ".tmp")
+                val d = URL(v).openConnection() as HttpURLConnection
+                d.connectTimeout = 15000; d.readTimeout = 60000
+                if (d.responseCode != 200) return false
+                d.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                tmp.renameTo(File(dir(ctx), key(song)))
+            }
+            version++
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     fun remove(ctx: Context, song: Song) {
         File(dir(ctx), key(song)).delete()
+        File(dir(ctx), key(song) + ".url").delete()
         version++
     }
 
@@ -100,7 +140,7 @@ fun CanvasVideo(file: File, playing: Boolean, modifier: Modifier = Modifier) {
             videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setMaxVideoFrameRate(30).setMaxVideoSize(1080, 1080).build()
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            setMediaItem(MediaItem.fromUri(if (file.name.endsWith(".url")) Uri.parse(file.readText().trim()) else Uri.fromFile(file)))
             playWhenReady = false
             prepare()
         }

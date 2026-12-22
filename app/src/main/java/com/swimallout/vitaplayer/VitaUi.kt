@@ -362,6 +362,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
     }
+    val curSong = library?.byId?.get(state.mediaId)
+    LaunchedEffect(curSong?.albumId, UiSettings.canvasOn, UiSettings.canvasAuto) {
+        val sg = curSong ?: return@LaunchedEffect
+        if (UiSettings.canvasOn && UiSettings.canvasAuto && CanvasStore.fileOf(ctx, sg) == null) {
+            withContext(Dispatchers.IO) { CanvasStore.fetchOnline(ctx, sg) }
+        }
+    }
     var pendingCanvas by remember { mutableStateOf<Song?>(null) }
     val canvasScope = rememberCoroutineScope()
     val canvasPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -2277,6 +2284,7 @@ private fun SettingsScreen(pc: PlayerController) {
 
             SectionTitle("動くジャケット")
             SettingSwitch("動くジャケットを使う", UiSettings.canvasOn) { UiSettings.canvasOn = it; UiSettings.save() }
+            SettingSwitch("ネットから自動で探す (第三者サービス koiiverse)", UiSettings.canvasAuto) { UiSettings.canvasAuto = it; UiSettings.save() }
             SettingSwitch("最小化したジャケットも動かす", UiSettings.canvasMini) { UiSettings.canvasMini = it; UiSettings.save() }
             SettingSwitch("一時停止中は動画も止める", UiSettings.canvasPauseWithMusic) { UiSettings.canvasPauseWithMusic = it; UiSettings.save() }
             val cctx = LocalContext.current
