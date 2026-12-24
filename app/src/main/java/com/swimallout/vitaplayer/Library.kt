@@ -31,6 +31,11 @@ data class Song(
     val sortTitle: String = "",
     val sortGroup: String = "",
     val sortAlbum: String = "",
+    val sortArtist: String = "",
+    val sortAlbumArtist: String = "",
+    val genre: String = "",
+    val year: Int = 0,
+    val discNo: Int = 0,
 ) {
     /** アーティスト一覧で使う名前。アルバムアーティスト優先、なければ曲のアーティスト。 */
     val group: String get() = albumArtist.ifBlank { artist }
@@ -96,6 +101,8 @@ object MusicRepository {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.YEAR,
+            if (android.os.Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.GENRE else null,
             MediaStore.Audio.Media.DATE_MODIFIED,
             if (hasAA) MediaStore.Audio.Media.ALBUM_ARTIST else null,
         ).toTypedArray()
@@ -111,6 +118,8 @@ object MusicRepository {
             val iAlbumId = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val iDuration = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+            val iYear = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
+            val iGenre = if (android.os.Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
             val iRel = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
             val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
             val iAA = if (hasAA) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
@@ -126,6 +135,9 @@ object MusicRepository {
                     albumId = c.getLong(iAlbumId),
                     durationMs = c.getLong(iDuration),
                     trackNo = c.getInt(iTrack) % 1000,
+                    discNo = c.getInt(iTrack) / 1000,
+                    year = c.getInt(iYear),
+                    genre = if (iGenre >= 0) c.getString(iGenre).orEmpty() else "",
                     uri = ContentUris.withAppendedId(collection, id),
                     folder = c.getString(iRel).orEmpty(),
                     modified = c.getLong(iMod),

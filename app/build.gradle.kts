@@ -64,4 +64,5 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
+    implementation("net.jthink:jaudiotagger:3.0.1")
 }

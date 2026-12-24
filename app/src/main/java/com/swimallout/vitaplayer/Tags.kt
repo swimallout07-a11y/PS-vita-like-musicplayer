@@ -97,7 +97,7 @@ object SortTags {
             if (e == null || e.modified != s.modified) s
             else {
                 val g = if (s.albumArtist.isNotBlank()) e.albumArtist.ifBlank { e.artist } else e.artist.ifBlank { e.albumArtist }
-                s.copy(sortTitle = e.title, sortGroup = g, sortAlbum = e.album)
+                s.copy(sortTitle = e.title, sortGroup = g, sortAlbum = e.album, sortArtist = e.artist, sortAlbumArtist = e.albumArtist)
             }
         }
     }
@@ -314,5 +314,73 @@ object SortTags {
             }
             i += size
         }
+    }
+}
+
+
+/** ファイルのタグを書き換える (jaudiotagger)。元ファイルは一度コピーして編集し、成功したら書き戻す。 */
+object TagWriter {
+    class Result(val ok: Int, val failed: List<String>)
+
+    private fun key(k: String): org.jaudiotagger.tag.FieldKey? = when (k) {
+        "title" -> org.jaudiotagger.tag.FieldKey.TITLE
+        "artist" -> org.jaudiotagger.tag.FieldKey.ARTIST
+        "album" -> org.jaudiotagger.tag.FieldKey.ALBUM
+        "albumArtist" -> org.jaudiotagger.tag.FieldKey.ALBUM_ARTIST
+        "genre" -> org.jaudiotagger.tag.FieldKey.GENRE
+        "year" -> org.jaudiotagger.tag.FieldKey.YEAR
+        "track" -> org.jaudiotagger.tag.FieldKey.TRACK
+        "disc" -> org.jaudiotagger.tag.FieldKey.DISC_NO
+        "titleSort" -> org.jaudiotagger.tag.FieldKey.TITLE_SORT
+        "artistSort" -> org.jaudiotagger.tag.FieldKey.ARTIST_SORT
+        "albumArtistSort" -> org.jaudiotagger.tag.FieldKey.ALBUM_ARTIST_SORT
+        "albumSort" -> org.jaudiotagger.tag.FieldKey.ALBUM_SORT
+        else -> null
+    }
+
+    fun apply(ctx: Context, songs: List<Song>, changes: Map<String, String>, onProgress: (Int) -> Unit): Result {
+        java.util.logging.Logger.getLogger("org.jaudiotagger").level = java.util.logging.Level.OFF
+        val failed = ArrayList<String>()
+        val paths = ArrayList<String>()
+        val dir = File(ctx.cacheDir, "tagedit").apply { mkdirs() }
+        var done = 0
+        for (s in songs) {
+            var tmp: File? = null
+            try {
+                var name = "a.mp3"
+                ctx.contentResolver.query(s.uri, arrayOf(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, android.provider.MediaStore.Audio.Media.DATA), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        name = c.getString(0) ?: name
+                        c.getString(1)?.let { paths += it }
+                    }
+                }
+                val ext = name.substringAfterLast('.', "mp3")
+                tmp = File(dir, "${s.id}.$ext")
+                ctx.contentResolver.openInputStream(s.uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                val af = org.jaudiotagger.audio.AudioFileIO.read(tmp)
+                val tag = af.tagOrCreateAndSetDefault
+                for ((k, v) in changes) {
+                    val fk = key(k) ?: continue
+                    if (v.isBlank()) {
+                        if (k != "title") try { tag.deleteField(fk) } catch (_: Exception) {}
+                    } else tag.setField(fk, v.trim())
+                }
+                af.commit()
+                ctx.contentResolver.openOutputStream(s.uri, "wt")!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
+            } catch (e: Throwable) {
+                failed += "${s.title}: ${e.javaClass.simpleName} ${e.message ?: ""}".take(120)
+            } finally {
+                tmp?.delete()
+            }
+            done++
+            onProgress(done)
+        }
+        // メディアストアに変更を知らせる
+        if (paths.isNotEmpty()) {
+            val latch = java.util.concurrent.CountDownLatch(paths.size)
+            android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null) { _, _ -> latch.countDown() }
+            try { latch.await(30, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}
+        }
+        return Result(songs.size - failed.size, failed)
     }
 }

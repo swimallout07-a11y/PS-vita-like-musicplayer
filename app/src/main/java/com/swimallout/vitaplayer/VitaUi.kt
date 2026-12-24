@@ -95,6 +95,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -218,6 +219,7 @@ sealed interface Screen {
     data object Playlists : Screen
     data object Queue : Screen
     data object Exclude : Screen
+    data class TagEdit(val ids: List<Long>, val title: String) : Screen
     data class PlaylistSongs(val id: Long, val title: String) : Screen
 }
 
@@ -252,12 +254,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     LaunchedEffect(resumeTick) { granted = hasPerm() }
 
     var rawSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var reloadTick by remember { mutableIntStateOf(0) }
     ExcludeStore.load(ctx)
     val exVer = ExcludeStore.version
     val library: Library? = remember(rawSongs, exVer) {
         rawSongs?.filter { !ExcludeStore.isExcluded(it) }?.let { Library(it) }
     }
-    LaunchedEffect(granted, resumeTick) {
+    LaunchedEffect(granted, resumeTick, reloadTick) {
         if (granted) {
             val loaded = withContext(Dispatchers.IO) { SortTags.applyCached(ctx, MusicRepository.load(ctx)) }
             rawSongs = loaded
@@ -373,6 +376,36 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
         }
     }
+    val rootScope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf<String?>(null) }
+    var pendingSave by remember { mutableStateOf<Pair<List<Song>, Map<String, String>>?>(null) }
+    fun runSave(songs: List<Song>, ch: Map<String, String>) {
+        rootScope.launch {
+            saving = "0 / ${songs.size}"
+            val res = withContext(Dispatchers.IO) { TagWriter.apply(ctx, songs, ch) { n -> saving = "$n / ${songs.size}" } }
+            saving = null
+            val msg = if (res.failed.isEmpty()) "${res.ok}曲のタグを保存しました"
+            else "${res.ok}曲保存、${res.failed.size}曲失敗: ${res.failed.first()}"
+            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            reloadTick++
+        }
+    }
+    val writeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val p = pendingSave
+        pendingSave = null
+        if (r.resultCode == android.app.Activity.RESULT_OK && p != null) runSave(p.first, p.second)
+        else android.widget.Toast.makeText(ctx, "保存をキャンセルしました", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun startSave(songs: List<Song>, ch: Map<String, String>) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            pendingSave = songs to ch
+            val pi = android.provider.MediaStore.createWriteRequest(ctx.contentResolver, songs.map { it.uri })
+            writeLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+        } else runSave(songs, ch)
+    }
+    fun showPicker(title: String, options: List<String>, onPick: (String) -> Unit) {
+        dialogContent = { d -> PickDialog(title, options, d, onPick) }
+    }
     fun showMenu(opts: List<Pair<String, () -> Unit>>) {
         val at = lastTouch
         dialogContent = { dismiss -> VitaMenu(opts, at, dismiss) }
@@ -406,11 +439,17 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         ExcludeStore.setSongs(list.map { it.id }, true)
         android.widget.Toast.makeText(ctx, "ライブラリから外しました (設定で戻せます)", android.widget.Toast.LENGTH_SHORT).show()
     }
-    fun showAdd(song: Song) = addToPlaylist(listOf(song))
+    fun showAdd(song: Song) = showMenu(
+        listOf<Pair<String, () -> Unit>>(
+            "プレイリストに追加" to { addToPlaylist(listOf(song)) },
+            "タグを編集" to { push(Screen.TagEdit(listOf(song.id), song.title)) },
+        )
+    )
     fun showSong(song: Song) = showMenu(
         listOf<Pair<String, () -> Unit>>(
             "次に再生" to { playNextToast(listOf(song)) },
             "プレイリストに追加" to { addToPlaylist(listOf(song)) },
+            "タグを編集" to { push(Screen.TagEdit(listOf(song.id), song.title)) },
             "ライブラリから外す" to { excludeSongs(listOf(song)) },
         )
     )
@@ -497,11 +536,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Artists -> ArtistsScreen(
                                     lib,
-                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
-                                    onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 is Screen.Songs -> {
@@ -522,7 +561,15 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 Screen.Equalizer -> EqualizerScreen()
                                 Screen.Queue -> QueueScreen(pc, state, lib)
                                 Screen.Settings -> SettingsScreen(pc, onExclude = { push(Screen.Exclude) })
-                                Screen.Exclude -> ExcludeScreen(rawSongs ?: emptyList())
+                                Screen.Exclude -> ExcludeScreen(rawSongs ?: emptyList()) { list ->
+                                    push(Screen.TagEdit(list.map { it.id }, "${list.size}曲"))
+                                }
+                                is Screen.TagEdit -> {
+                                    val all = rawSongs ?: emptyList()
+                                    val idSet = scr.ids.toSet()
+                                    val sel = remember(all, scr) { all.filter { it.id in idSet } }
+                                    TagEditScreen(sel, all, ::showPicker) { ch -> startSave(sel, ch) }
+                                }
                                 Screen.Playlists -> PlaylistsScreen(
                                     lib,
                                     onOpen = { pl -> push(Screen.PlaylistSongs(pl.id, pl.name)) },
@@ -739,6 +786,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
       }
         dialogContent?.let { d -> d { dialogContent = null } }
+        saving?.let { sv ->
+            AlertDialog(onDismissRequest = {}, title = { Text("タグを保存中") }, text = { Text("$sv  (閉じずにお待ちください)") }, confirmButton = {})
+        }
     }
 }
 
@@ -2168,7 +2218,7 @@ private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, he
 }
 
 @Composable
-private fun ExcludeScreen(raw: List<Song>) {
+private fun ExcludeScreen(raw: List<Song>, onEdit: (List<Song>) -> Unit) {
     val ctx = LocalContext.current
     @Suppress("UNUSED_VARIABLE") val ver = ExcludeStore.version
     val folders = remember(raw) { raw.groupBy { it.folder }.toSortedMap() }
@@ -2183,8 +2233,13 @@ private fun ExcludeScreen(raw: List<Song>) {
             Text("オフにしたフォルダの曲は、一覧に出なくなります (ファイルは消えません)", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
             SectionTitle("フォルダ")
             for ((f, list) in folders) {
-                SettingSwitch("${f.ifBlank { "(ルート)" }}  ${list.size}曲", !ExcludeStore.folderExcluded(f)) { on ->
-                    ExcludeStore.setFolder(f, !on)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SettingSwitch("${f.ifBlank { "(ルート)" }}  ${list.size}曲", !ExcludeStore.folderExcluded(f)) { on ->
+                            ExcludeStore.setFolder(f, !on)
+                        }
+                    }
+                    Text("編集", color = Lime, fontSize = 15.sp, modifier = Modifier.clickable { onEdit(list) }.padding(10.dp))
                 }
             }
             SectionTitle("個別に外した曲")
@@ -2200,6 +2255,162 @@ private fun ExcludeScreen(raw: List<Song>) {
                     Text("戻す", color = Lime, fontSize = 15.sp, modifier = Modifier.clickable { ExcludeStore.setSongs(listOf(s.id), false) }.padding(10.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PickDialog(title: String, options: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val shown = remember(q, options) { if (q.isBlank()) options else options.filter { it.contains(q, ignoreCase = true) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, placeholder = { Text("絞り込み") })
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(shown, key = { it }) { o ->
+                        Text(
+                            o, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(o); onDismiss() }.padding(vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}
+
+@Composable
+private fun TagField(
+    label: String, value: String, placeholder: String,
+    buttons: List<Pair<String, () -> Unit>> = emptyList(), onChange: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        androidx.compose.material3.TextField(
+            value = value, onValueChange = onChange, singleLine = true,
+            placeholder = { Text(placeholder) },
+            shape = RoundedCornerShape(14.dp),
+            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                cursorColor = Color(0xFF5A22A8),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (buttons.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                for ((t, f) in buttons) {
+                    Text(
+                        t, color = Color.White, fontSize = 14.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x66FFFFFF)).clickable { f() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** タグ編集。複数の曲を選んだときは、値が揃っている項目だけ初期表示し、書き換えた項目だけ全曲に反映する。 */
+@Composable
+private fun TagEditScreen(
+    songs: List<Song>, all: List<Song>,
+    picker: (String, List<String>, (String) -> Unit) -> Unit,
+    onSave: (Map<String, String>) -> Unit,
+) {
+    val single = songs.size == 1
+    fun common(f: (Song) -> String): String = songs.map(f).distinct().let { if (it.size == 1) it[0] else "" }
+    val init = remember(songs) {
+        mapOf(
+            "title" to common { it.title }, "artist" to common { it.artist }, "album" to common { it.album },
+            "albumArtist" to common { it.albumArtist }, "genre" to common { it.genre },
+            "year" to common { if (it.year > 0) it.year.toString() else "" },
+            "track" to common { if (it.trackNo > 0) it.trackNo.toString() else "" },
+            "disc" to common { if (it.discNo > 0) it.discNo.toString() else "" },
+            "titleSort" to common { it.sortTitle }, "artistSort" to common { it.sortArtist },
+            "albumArtistSort" to common { it.sortAlbumArtist }, "albumSort" to common { it.sortAlbum },
+        )
+    }
+    val vals = remember(songs) { mutableStateMapOf<String, String>().apply { putAll(init) } }
+    val singleOnly = setOf("title", "track", "titleSort")
+    val changes = init.keys.filter { (single || it !in singleOnly) && vals[it] != init[it] }
+        .associateWith { vals[it].orEmpty() }
+    val ph = if (single) "" else "(変更しない / 複数の値)"
+    Column(Modifier.fillMaxSize()) {
+        Header(if (single) "タグ編集" else "タグ一括編集 (${songs.size}曲)")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalArrangement = Arrangement.Center) {
+            Text(
+                if (changes.isEmpty()) "保存" else "保存 (${changes.size}項目)",
+                color = if (changes.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White,
+                fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(if (changes.isEmpty()) Color(0x22FFFFFF) else Color(0xAA7A44C8))
+                    .clickable(enabled = changes.isNotEmpty()) { onSave(changes) }
+                    .padding(vertical = 12.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 130.dp),
+        ) {
+            Text("保存すると音楽ファイルのタグを書き換えます (大事なファイルはバックアップを)", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            if (single) TagField("タイトル", vals["title"].orEmpty(), ph) { vals["title"] = it }
+            TagField(
+                "アーティスト", vals["artist"].orEmpty(), ph,
+                listOf("リスト" to {
+                    picker("アーティスト", all.map { it.artist }.distinct().sorted()) { n ->
+                        vals["artist"] = n
+                        all.firstOrNull { it.artist == n && it.sortArtist.isNotBlank() }?.let { vals["artistSort"] = it.sortArtist }
+                    }
+                }),
+            ) { vals["artist"] = it }
+            TagField(
+                "アルバム", vals["album"].orEmpty(), ph,
+                (if (single) listOf("曲名セット" to { vals["album"] = vals["title"].orEmpty() }) else emptyList()) +
+                    listOf("リスト" to {
+                        picker("アルバム (選ぶとアルバムアーティストなども引き継ぎます)", all.map { it.album }.distinct().sorted()) { n ->
+                            vals["album"] = n
+                            all.firstOrNull { it.album == n }?.let { r ->
+                                vals["albumArtist"] = r.albumArtist
+                                vals["albumSort"] = r.sortAlbum
+                                vals["albumArtistSort"] = r.sortAlbumArtist
+                                if (r.year > 0) vals["year"] = r.year.toString()
+                                if (r.genre.isNotBlank()) vals["genre"] = r.genre
+                            }
+                        }
+                    }),
+            ) { vals["album"] = it }
+            TagField(
+                "アルバムアーティスト", vals["albumArtist"].orEmpty(), ph,
+                listOf(
+                    "同名セット" to { vals["albumArtist"] = vals["artist"].orEmpty() },
+                    "リスト" to {
+                        picker("アルバムアーティスト", all.map { it.albumArtist }.filter { it.isNotBlank() }.distinct().sorted()) { n ->
+                            vals["albumArtist"] = n
+                            all.firstOrNull { it.albumArtist == n && it.sortAlbumArtist.isNotBlank() }?.let { vals["albumArtistSort"] = it.sortAlbumArtist }
+                        }
+                    },
+                ),
+            ) { vals["albumArtist"] = it }
+            TagField(
+                "ジャンル", vals["genre"].orEmpty(), ph,
+                listOf("リスト" to { picker("ジャンル", all.map { it.genre }.filter { it.isNotBlank() }.distinct().sorted()) { vals["genre"] = it } }),
+            ) { vals["genre"] = it }
+            TagField("年", vals["year"].orEmpty(), ph) { vals["year"] = it.filter(Char::isDigit).take(4) }
+            if (single) TagField("トラック番号", vals["track"].orEmpty(), ph) { vals["track"] = it.filter(Char::isDigit).take(3) }
+            TagField("ディスク番号", vals["disc"].orEmpty(), ph) { vals["disc"] = it.filter(Char::isDigit).take(2) }
+            SectionTitle("読み (並び順に使う。カタカナ推奨)")
+            if (single) TagField("タイトルの読み", vals["titleSort"].orEmpty(), ph) { vals["titleSort"] = it }
+            TagField("アーティストの読み", vals["artistSort"].orEmpty(), ph) { vals["artistSort"] = it }
+            TagField("アルバムアーティストの読み", vals["albumArtistSort"].orEmpty(), ph) { vals["albumArtistSort"] = it }
+            TagField("アルバムの読み", vals["albumSort"].orEmpty(), ph) { vals["albumSort"] = it }
         }
     }
 }
