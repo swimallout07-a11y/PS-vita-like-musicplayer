@@ -40,6 +40,7 @@ object UiSettings {
     var bgAnim by mutableStateOf(true)
     var bgSpeed by mutableFloatStateOf(1f)
     var bgBright by mutableFloatStateOf(1f)
+    var indexBubble by mutableStateOf(true)
 
     val tintColor get() = Color(tint)
     val glowColor get() = Color(glow)
@@ -67,6 +68,7 @@ object UiSettings {
         bgAnim = p.getBoolean("bgAnim", bgAnim)
         bgSpeed = p.getFloat("bgSpeed", bgSpeed)
         bgBright = p.getFloat("bgBright", bgBright)
+        indexBubble = p.getBoolean("indexBubble", indexBubble)
     }
 
     fun save() {
@@ -75,7 +77,7 @@ object UiSettings {
             ?.putBoolean("border", border)?.putInt("tint", tint)?.putInt("glow", glow)
             ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
             ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)?.putFloat("frontSize", frontSize)?.putFloat("controlsY", controlsY)?.putFloat("thumbDx", thumbDx)?.putFloat("thumbDy", thumbDy)
-            ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)
+            ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)?.putBoolean("indexBubble", indexBubble)
             ?.apply()
     }
 

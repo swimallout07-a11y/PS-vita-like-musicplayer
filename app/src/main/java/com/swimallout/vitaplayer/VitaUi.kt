@@ -2096,8 +2096,8 @@ private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, he
     }
 
     val headIdx = if (dragging) (frac * (total - 1)).roundToInt() else state.firstVisibleItemIndex
-    val head = heads?.getOrNull(headIdx.coerceIn(0, (heads.size - 1).coerceAtLeast(0)))
-    val bubbleA by animateFloatAsState(if (active && head != null) 1f else 0f, tween(200), label = "bubbleA")
+    val head = if (!UiSettings.indexBubble) null else heads?.getOrNull(headIdx.coerceIn(0, (heads.size - 1).coerceAtLeast(0)))
+    val bubbleA by animateFloatAsState(if (dragging && head != null) 1f else 0f, tween(200), label = "bubbleA")
     Box(
         modifier
             .fillMaxHeight()
@@ -2293,6 +2293,7 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
                 color = Color.White, fontSize = 15.sp,
                 modifier = Modifier.fillMaxWidth().clickable { onExclude() }.padding(vertical = 12.dp),
             )
+            SettingSwitch("スクロールバーを触ったとき、見出し文字 (A〜Z・あ〜ん) を出す", UiSettings.indexBubble) { UiSettings.indexBubble = it; UiSettings.save() }
             SectionTitle("ガラスの質感")
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Prev) }

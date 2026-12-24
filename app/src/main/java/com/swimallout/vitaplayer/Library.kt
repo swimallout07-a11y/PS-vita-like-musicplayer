@@ -63,7 +63,7 @@ object Gojuon {
         val c = n[0]
         return when {
             c in 'a'..'z' || c in 'A'..'Z' -> c.uppercaseChar().toString()
-            c.isDigit() -> "#"
+            c.isDigit() -> "0-9"
             c in '\u3041'..'\u3096' -> {
                 val base = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)[0]
                 val small = "ぁぃぅぇぉっゃゅょゎ"
