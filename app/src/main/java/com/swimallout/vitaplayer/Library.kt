@@ -25,14 +25,21 @@ data class Song(
     val trackNo: Int,
     val uri: Uri,
     val albumArtist: String = "",
+    val folder: String = "",
+    val modified: Long = 0,
+    /** タグにある読み (タイトル/アーティスト/アルバム)。無ければ空。 */
+    val sortTitle: String = "",
+    val sortGroup: String = "",
+    val sortAlbum: String = "",
 ) {
     /** アーティスト一覧で使う名前。アルバムアーティスト優先、なければ曲のアーティスト。 */
     val group: String get() = albumArtist.ifBlank { artist }
+    val sortKey: String get() = sortTitle.ifBlank { title }
 }
 
-data class ArtistItem(val name: String, val albumCount: Int, val songCount: Int, val rep: Song)
+data class ArtistItem(val name: String, val albumCount: Int, val songCount: Int, val rep: Song, val sortKey: String = name)
 
-data class AlbumItem(val albumId: Long, val name: String, val artist: String, val songCount: Int, val rep: Song)
+data class AlbumItem(val albumId: Long, val name: String, val artist: String, val songCount: Int, val rep: Song, val sortKey: String = name)
 
 /** 五十音順の並べ替え。カタカナはひらがなとして扱い、記号・英数字 → かな → 漢字の順になる。 */
 object Gojuon {
@@ -47,6 +54,26 @@ object Gojuon {
             sb.append(if (ch in '\u30A1'..'\u30F6') (ch.code - 0x60).toChar() else ch)
         }
         return sb.toString()
+    }
+
+    /** 一覧の見出し文字: A〜Z / あ〜ん / 数字・記号は # / 読みの無い漢字などは 他 */
+    fun head(s: String): String {
+        val n = normalize(s)
+        if (n.isEmpty()) return "#"
+        val c = n[0]
+        return when {
+            c in 'a'..'z' || c in 'A'..'Z' -> c.uppercaseChar().toString()
+            c.isDigit() -> "#"
+            c in '\u3041'..'\u3096' -> {
+                val base = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)[0]
+                val small = "ぁぃぅぇぉっゃゅょゎ"
+                val big = "あいうえおつやゆよわ"
+                val i = small.indexOf(base)
+                (if (i >= 0) big[i] else base).toString()
+            }
+            c in '\u4E00'..'\u9FFF' || c in '\u3400'..'\u4DBF' -> "他"
+            else -> "#"
+        }
     }
 
     fun <T> sorted(items: Collection<T>, selector: (T) -> String): List<T> =
@@ -68,6 +95,8 @@ object MusicRepository {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.DATE_MODIFIED,
             if (hasAA) MediaStore.Audio.Media.ALBUM_ARTIST else null,
         ).toTypedArray()
         val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR " +
@@ -82,6 +111,8 @@ object MusicRepository {
             val iAlbumId = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val iDuration = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val iTrack = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+            val iRel = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+            val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
             val iAA = if (hasAA) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
@@ -96,6 +127,8 @@ object MusicRepository {
                     durationMs = c.getLong(iDuration),
                     trackNo = c.getInt(iTrack) % 1000,
                     uri = ContentUris.withAppendedId(collection, id),
+                    folder = c.getString(iRel).orEmpty(),
+                    modified = c.getLong(iMod),
                     albumArtist = if (iAA >= 0) c.getString(iAA).orEmpty().let { if (it == MediaStore.UNKNOWN_STRING) "" else it.trim() } else "",
                 )
             }
@@ -107,19 +140,25 @@ object MusicRepository {
 class Library(val songs: List<Song>) {
     val byId: Map<Long, Song> = songs.associateBy { it.id }
 
-    val allSongs: List<Song> = Gojuon.sorted(songs) { it.title }
+    val allSongs: List<Song> = Gojuon.sorted(songs) { it.sortTitle.ifBlank { it.title } }
 
     val artists: List<ArtistItem> = Gojuon.sorted(
         songs.groupBy { it.group }.map { (name, list) ->
-            ArtistItem(name, list.map { it.albumId }.distinct().size, list.size, list.first())
+            ArtistItem(
+                name, list.map { it.albumId }.distinct().size, list.size, list.first(),
+                list.firstNotNullOfOrNull { it.sortGroup.takeIf { r -> r.isNotBlank() } } ?: name,
+            )
         }
-    ) { it.name }
+    ) { it.sortKey }
 
     val albums: List<AlbumItem> = Gojuon.sorted(
         songs.groupBy { it.albumId }.map { (id, list) ->
-            AlbumItem(id, list.first().album, list.first().group, list.size, list.first())
+            AlbumItem(
+                id, list.first().album, list.first().group, list.size, list.first(),
+                list.firstNotNullOfOrNull { it.sortAlbum.takeIf { r -> r.isNotBlank() } } ?: list.first().album,
+            )
         }
-    ) { it.name }
+    ) { it.sortKey }
 
     fun albumsOf(artist: String): List<AlbumItem> {
         val ids = songs.filter { it.group == artist }.map { it.albumId }.toSet()
@@ -133,7 +172,7 @@ class Library(val songs: List<Song>) {
         return if (albumId != null) {
             base.sortedWith(compareBy({ it.trackNo }, { it.title }))
         } else {
-            Gojuon.sorted(base) { it.title }
+            Gojuon.sorted(base) { it.sortTitle.ifBlank { it.title } }
         }
     }
 }

@@ -91,6 +91,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -216,6 +217,7 @@ sealed interface Screen {
     data object Settings : Screen
     data object Playlists : Screen
     data object Queue : Screen
+    data object Exclude : Screen
     data class PlaylistSongs(val id: Long, val title: String) : Screen
 }
 
@@ -249,10 +251,19 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     LaunchedEffect(Unit) { if (!granted) launcher.launch(askPerms) }
     LaunchedEffect(resumeTick) { granted = hasPerm() }
 
-    var library by remember { mutableStateOf<Library?>(null) }
+    var rawSongs by remember { mutableStateOf<List<Song>?>(null) }
+    ExcludeStore.load(ctx)
+    val exVer = ExcludeStore.version
+    val library: Library? = remember(rawSongs, exVer) {
+        rawSongs?.filter { !ExcludeStore.isExcluded(it) }?.let { Library(it) }
+    }
     LaunchedEffect(granted, resumeTick) {
         if (granted) {
-            library = withContext(Dispatchers.IO) { Library(MusicRepository.load(ctx)) }
+            val loaded = withContext(Dispatchers.IO) { SortTags.applyCached(ctx, MusicRepository.load(ctx)) }
+            rawSongs = loaded
+            // 読みのタグを裏で読み込み、新しく読めたら並べ直す
+            val changed = withContext(Dispatchers.IO) { SortTags.fillMissing(ctx, loaded) }
+            if (changed) rawSongs = withContext(Dispatchers.IO) { SortTags.applyCached(ctx, loaded) }
         }
     }
 
@@ -391,11 +402,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
         showMenu(opts)
     }
+    fun excludeSongs(list: List<Song>) {
+        ExcludeStore.setSongs(list.map { it.id }, true)
+        android.widget.Toast.makeText(ctx, "ライブラリから外しました (設定で戻せます)", android.widget.Toast.LENGTH_SHORT).show()
+    }
     fun showAdd(song: Song) = addToPlaylist(listOf(song))
     fun showSong(song: Song) = showMenu(
         listOf<Pair<String, () -> Unit>>(
             "次に再生" to { playNextToast(listOf(song)) },
             "プレイリストに追加" to { addToPlaylist(listOf(song)) },
+            "ライブラリから外す" to { excludeSongs(listOf(song)) },
         )
     )
     /** アーティスト・アルバム・プレイリストなど、まとまりを長押ししたときのメニュー。 */
@@ -481,16 +497,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Artists -> ArtistsScreen(
                                     lib,
-                                    onLong = { a -> groupMenu(lib.songsOf(a.name, null)) },
+                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("ライブラリから外す" to { excludeSongs(ss) })) },
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
-                                    onLong = { al -> groupMenu(lib.songsOf(null, al.albumId)) },
+                                    onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("ライブラリから外す" to { excludeSongs(ss) })) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 is Screen.Songs -> {
                                     val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId) }
-                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, onLong = { idx -> showSong(list[idx]) }) { index ->
+                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, sorted = scr.albumId == null, onLong = { idx -> showSong(list[idx]) }) { index ->
                                         pc.playQueue(list, index)
                                         push(Screen.Player)
                                     }
@@ -505,7 +521,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
                                 Screen.Queue -> QueueScreen(pc, state, lib)
-                                Screen.Settings -> SettingsScreen(pc)
+                                Screen.Settings -> SettingsScreen(pc, onExclude = { push(Screen.Exclude) })
+                                Screen.Exclude -> ExcludeScreen(rawSongs ?: emptyList())
                                 Screen.Playlists -> PlaylistsScreen(
                                     lib,
                                     onOpen = { pl -> push(Screen.PlaylistSongs(pl.id, pl.name)) },
@@ -1385,7 +1402,7 @@ private fun MenuIcon(icon: ImageVector) {
 private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (ArtistItem) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(stringResource(R.string.artists))
-        VitaList {
+        VitaList(heads = remember(lib) { lib.artists.map { Gojuon.head(it.sortKey) } }) {
             itemsIndexed(lib.artists, key = { _, it -> it.name }) { i, a ->
                 VitaRow(
                     index = i,
@@ -1406,7 +1423,7 @@ private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem
     }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
-        VitaList {
+        VitaList(heads = remember(albums) { albums.map { Gojuon.head(it.sortKey) } }) {
             itemsIndexed(albums, key = { _, it -> it.albumId }) { i, al ->
                 VitaRow(
                     index = i,
@@ -1421,10 +1438,10 @@ private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem
 }
 
 @Composable
-private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, numbered: Boolean, onLong: ((Int) -> Unit)? = null, onPlay: (Int) -> Unit) {
+private fun SongsScreen(title: String, songs: List<Song>, playingId: Long?, numbered: Boolean, sorted: Boolean = false, onLong: ((Int) -> Unit)? = null, onPlay: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(title)
-        VitaList {
+        VitaList(heads = if (sorted) remember(songs) { songs.map { Gojuon.head(it.sortKey) } } else null) {
             itemsIndexed(songs, key = { i, s -> "$i-${s.id}" }) { index, s ->
                 VitaRow(
                     index = index,
@@ -2039,48 +2056,71 @@ private fun EqualizerDialog(onDismiss: () -> Unit) {
 
 /** スクロールバー代わりのスライダー付きリスト。右端のつまみを動かして一気に移動できる。 */
 @Composable
-private fun VitaList(content: LazyListScope.() -> Unit) {
+private fun VitaList(heads: List<String>? = null, content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 130.dp), content = content)
-        ListSlider(state, Modifier.align(Alignment.CenterEnd))
+        ListSlider(state, heads, Modifier.align(Alignment.CenterEnd))
     }
 }
 
 @Composable
-private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
-    val scope = rememberCoroutineScope()
-    val total = state.layoutInfo.totalItemsCount
-    val visible = state.layoutInfo.visibleItemsInfo.size
-    if (total <= visible + 1 || visible == 0) return
+private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, heads: List<String>?, modifier: Modifier = Modifier) {
+    val info = state.layoutInfo
+    val items = info.visibleItemsInfo
+    val total = info.totalItemsCount
+    if (items.isEmpty() || total == 0) return
+    // ピクセル単位で位置を出すので、項目が少なくてもバーが滑らかに動く
+    val avg = items.sumOf { it.size }.toFloat() / items.size
+    val viewH = (info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding).toFloat()
+    val maxScroll = total * avg - viewH
+    if (maxScroll <= 1f) return
+    val scrolled = state.firstVisibleItemIndex * avg + state.firstVisibleItemScrollOffset
+    val curScrolled by rememberUpdatedState(scrolled)
+    val curMax by rememberUpdatedState(maxScroll)
+
     var dragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableFloatStateOf(0f) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
     val active = dragging || state.isScrollInProgress
     val alpha by animateFloatAsState(if (active) 1f else 0.35f, tween(250), label = "sliderA")
-    val maxIdx = (total - visible).coerceAtLeast(1)
-    val frac = (state.firstVisibleItemIndex.toFloat() / maxIdx).coerceIn(0f, 1f)
-    fun jump(y: Float, h: Float) {
+    val frac = if (dragging) dragFrac else (scrolled / maxScroll).coerceIn(0f, 1f)
+
+    fun moveTo(y: Float, h: Float, start: Boolean) {
         val f = (y / h).coerceIn(0f, 1f)
-        scope.launch { state.scrollToItem((f * maxIdx).roundToInt()) }
+        dragFrac = f
+        if (start) dragPos = curScrolled
+        val target = f * curMax
+        val consumed = state.dispatchRawDelta(target - dragPos)
+        dragPos += consumed
     }
+
+    val headIdx = if (dragging) (frac * (total - 1)).roundToInt() else state.firstVisibleItemIndex
+    val head = heads?.getOrNull(headIdx.coerceIn(0, (heads.size - 1).coerceAtLeast(0)))
+    val bubbleA by animateFloatAsState(if (active && head != null) 1f else 0f, tween(200), label = "bubbleA")
     Box(
         modifier
             .fillMaxHeight()
             .width(30.dp)
             .padding(vertical = 10.dp)
-            .pointerInput(maxIdx) {
-                detectTapGestures { o -> jump(o.y, size.height.toFloat()) }
+            .pointerInput(Unit) {
+                detectTapGestures { o ->
+                    dragging = true
+                    moveTo(o.y, size.height.toFloat(), true)
+                    dragging = false
+                }
             }
-            .pointerInput(maxIdx) {
+            .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { o ->
                         dragging = true
-                        jump(o.y, size.height.toFloat())
+                        moveTo(o.y, size.height.toFloat(), true)
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                 ) { c, _ ->
                     c.consume()
-                    jump(c.position.y, size.height.toFloat())
+                    moveTo(c.position.y, size.height.toFloat(), false)
                 }
             }
     ) {
@@ -2103,6 +2143,63 @@ private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, mo
                 size = Size(tw, th),
                 cornerRadius = CornerRadius(tw / 2f),
             )
+        }
+    }
+    if (head != null && bubbleA > 0.01f) {
+        // つまみの左に、いまの見出し文字 (A〜Z / あ〜ん) を大きく出す
+        BoxWithConstraints(modifier.fillMaxHeight().width(30.dp).padding(vertical = 10.dp)) {
+            val th = 46.dp
+            val y = (maxHeight - th) * frac
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .requiredSize(60.dp)
+                    .offset(x = (-44).dp, y = y + (th - 60.dp) / 2)
+                    .graphicsLayer { this.alpha = bubbleA }
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xE6B48CF0), Color(0xE67A44C8))))
+                    .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(head, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExcludeScreen(raw: List<Song>) {
+    val ctx = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val ver = ExcludeStore.version
+    val folders = remember(raw) { raw.groupBy { it.folder }.toSortedMap() }
+    val excludedIds = ExcludeStore.excludedSongIds()
+    val songs = remember(raw, excludedIds) { raw.filter { it.id in excludedIds } }
+    Column(Modifier.fillMaxSize()) {
+        Header("ライブラリから外す")
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 130.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("オフにしたフォルダの曲は、一覧に出なくなります (ファイルは消えません)", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+            SectionTitle("フォルダ")
+            for ((f, list) in folders) {
+                SettingSwitch("${f.ifBlank { "(ルート)" }}  ${list.size}曲", !ExcludeStore.folderExcluded(f)) { on ->
+                    ExcludeStore.setFolder(f, !on)
+                }
+            }
+            SectionTitle("個別に外した曲")
+            if (songs.isEmpty()) {
+                Text("なし (曲を長押し → ライブラリから外す)", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+            }
+            for (s in songs) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.title, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.artist, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("戻す", color = Lime, fontSize = 15.sp, modifier = Modifier.clickable { ExcludeStore.setSongs(listOf(s.id), false) }.padding(10.dp))
+                }
+            }
         }
     }
 }
@@ -2177,7 +2274,7 @@ private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: 
 }
 
 @Composable
-private fun SettingsScreen(pc: PlayerController) {
+private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
     val sleepAt by pc.sleepAt.collectAsState()
     var sleepSel by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
@@ -2190,6 +2287,12 @@ private fun SettingsScreen(pc: PlayerController) {
                 .padding(bottom = 130.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            SectionTitle("ライブラリ")
+            Text(
+                "ライブラリから外すフォルダ・曲を選ぶ >",
+                color = Color.White, fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().clickable { onExclude() }.padding(vertical = 12.dp),
+            )
             SectionTitle("ガラスの質感")
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Prev) }
