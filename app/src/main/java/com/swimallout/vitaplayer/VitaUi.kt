@@ -713,7 +713,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
                     floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear,
-                    neonAmount = neonAmt,
                 )
             }
 
@@ -762,6 +761,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
                         dim = (near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread,
+                        neon = if (isCur) neonAmt else 0f,
                         spinY = if (isCur) spinNow else 0f,
                         spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
@@ -1422,6 +1422,7 @@ private fun ArtWithReflection(
     spinY: Float = 0f,
     spinSong: Song? = null,
     dim: Float = 0f,
+    neon: Float = 0f,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
@@ -1446,11 +1447,43 @@ private fun ArtWithReflection(
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
         if (flip <= 0.001f || back == null || showBack) {
             // 傾いた面は、奥側を暗く・手前側を明るくして、板に厚みと奥行きがあるように見せる
+            val neonCol = PaletteCache.get(artSong?.albumId)?.getOrNull(1)
+            val neonPulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
+                0.93f, 1f,
+                androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+                label = "neonP",
+            )
             var ang = tilt + spinY
             if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
             Art(
                 artSong, px,
                 Modifier.size(side).drawWithContent {
+                    // ネオン: ジャケットと同じ傾きの中で描くので、縁がジャケットに沿って斜めになる
+                    if (neon > 0.01f && neonCol != null) {
+                        val sz = size.width
+                        val hot = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
+                        val reach = sz * 0.16f * UiSettings.neonSpread
+                        val layers = 9
+                        for (i in layers downTo 1) {
+                            val f = i / layers.toFloat()
+                            val grow = reach * f
+                            val al = (0.34f * neon * neonPulse * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
+                            drawRoundRect(
+                                color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - f).copy(alpha = al),
+                                topLeft = Offset(-grow, -grow),
+                                size = androidx.compose.ui.geometry.Size(sz + grow * 2f, sz + grow * 2f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + sz * 0.02f),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = reach / layers * 2.2f),
+                            )
+                        }
+                        drawRoundRect(
+                            color = hot.copy(alpha = (0.9f * neon * neonPulse).coerceIn(0f, 1f)),
+                            topLeft = Offset(-1.5f, -1.5f),
+                            size = androidx.compose.ui.geometry.Size(sz + 3f, sz + 3f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(sz * 0.02f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = sz * 0.012f),
+                        )
+                    }
                     drawContent()
                     val k = (kotlin.math.abs(ang) / 60f).coerceIn(0f, 1f)
                     if (k > 0.01f) {
