@@ -658,12 +658,12 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             // 水面は最小化したジャケットの足元に固定。ジャケットが水面に近づくほど、水面の光と映り込みが出てくる
             val waterY = thumbY + thumbW
             val gapPx = (waterY - (top + w)).coerceAtLeast(0f)
-            val near = (1f - gapPx / (thumbW * 3f)).coerceIn(0f, 1f)
+            val waterNear = (1f - gapPx / (thumbW * 3f)).coerceIn(0f, 1f)
             if (UiSettings.glowLeak) {
                 CoverGlow(
                     current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
-                    floorAmount = glowOn * UiSettings.glowLeakStrength * near * near,
+                    floorAmount = glowOn * UiSettings.glowLeakStrength * waterNear * waterNear,
                 )
             }
 
@@ -700,7 +700,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
                         attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
-                        waterAlpha = if (isCur) near * near * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
+                        waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
