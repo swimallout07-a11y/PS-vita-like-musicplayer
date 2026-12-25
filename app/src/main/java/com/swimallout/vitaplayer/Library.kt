@@ -194,13 +194,73 @@ object ArtLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    fun peek(song: Song, px: Int): Bitmap? = cache.get("${song.albumId}_$px")
+    fun peek(song: Song, px: Int): Bitmap? = cache.get("v2_${song.albumId}_$px")
+
+    /** 埋め込みの元画像 (正方形に切られていないもの) を読む。無ければ MediaStore のサムネイル。 */
+    private fun fetch(context: Context, song: Song, px: Int): Bitmap? {
+        var raw: Bitmap? = null
+        try {
+            val r = android.media.MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, song.uri)
+                val pic = r.embeddedPicture
+                if (pic != null) {
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(pic, 0, pic.size, o)
+                    var ss = 1
+                    while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= px) ss *= 2
+                    val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }
+                    raw = android.graphics.BitmapFactory.decodeByteArray(pic, 0, pic.size, o2)
+                }
+            } finally {
+                try { r.release() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+        }
+        if (raw == null) {
+            raw = try { context.contentResolver.loadThumbnail(song.uri, Size(px, px), null) } catch (e: Exception) { null }
+        }
+        return raw?.let { squareFit(it, px) }
+    }
+
+    /** 縦長・横長の画像は、全体を収めた正方形にし、余白は同じ画像をぼかして埋める。 */
+    private fun squareFit(src: Bitmap, px: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val ratio = w.toFloat() / h
+        if (ratio in 0.98f..1.02f) {
+            return if (w == px) src else Bitmap.createScaledBitmap(src, px, px, true)
+        }
+        val out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        // 背景: 全面に拡大 (中央) → いったん小さくして戻すことでぼかす
+        val small = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val sc = android.graphics.Canvas(small)
+        val k = maxOf(32f / w, 32f / h)
+        val m = android.graphics.Matrix().apply {
+            postScale(k, k); postTranslate((32f - w * k) / 2f, (32f - h * k) / 2f)
+        }
+        val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+        sc.drawBitmap(src, m, p)
+        c.drawBitmap(small, null, android.graphics.Rect(0, 0, px, px), p)
+        c.drawColor(0x33000000)
+        // 前面: 全体が収まるように
+        val f = minOf(px.toFloat() / w, px.toFloat() / h)
+        val dw = (w * f).toInt()
+        val dh = (h * f).toInt()
+        val l = (px - dw) / 2
+        val t = (px - dh) / 2
+        c.drawBitmap(src, null, android.graphics.Rect(l, t, l + dw, t + dh), p)
+        small.recycle()
+        return out
+    }
 
     private fun diskFile(context: Context, key: String) = java.io.File(context.cacheDir, "art/$key.jpg")
 
     /** メモリ → ディスクキャッシュ → MediaStore の順に探す。2回目以降はディスクから素早く読める。 */
     suspend fun load(context: Context, song: Song, px: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "${song.albumId}_$px"
+        val key = "v2_${song.albumId}_$px"
         cache.get(key)?.let { return@withContext it }
         val f = diskFile(context, key)
         if (f.exists()) {
@@ -210,11 +270,7 @@ object ArtLoader {
                 return@withContext d
             }
         }
-        val bmp = try {
-            context.contentResolver.loadThumbnail(song.uri, Size(px, px), null)
-        } catch (e: Exception) {
-            null
-        }
+        val bmp = fetch(context, song, px)
         if (bmp != null) {
             cache.put(key, bmp)
             try {
@@ -229,10 +285,10 @@ object ArtLoader {
     /** 起動後に裏で、全アルバムのジャケットをディスクキャッシュへ作っておく (曲送りでの読み込み待ちを無くす)。 */
     suspend fun warmUp(context: Context, songs: List<Song>, px: Int) = withContext(Dispatchers.IO) {
         for (s in songs.distinctBy { it.albumId }) {
-            val key = "${s.albumId}_$px"
+            val key = "v2_${s.albumId}_$px"
             if (diskFile(context, key).exists()) continue
             try {
-                val bmp = context.contentResolver.loadThumbnail(s.uri, Size(px, px), null)
+                val bmp = fetch(context, s, px) ?: continue
                 val f = diskFile(context, key)
                 f.parentFile?.mkdirs()
                 f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
