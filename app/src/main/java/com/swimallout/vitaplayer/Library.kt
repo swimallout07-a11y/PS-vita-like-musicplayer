@@ -194,7 +194,9 @@ object ArtLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    fun peek(song: Song, px: Int): Bitmap? = cache.get("v2_${song.albumId}_$px")
+    private fun keyOf(albumId: Long, px: Int) = "v3_${UiSettings.artBlurLevel}_${albumId}_$px"
+
+    fun peek(song: Song, px: Int): Bitmap? = cache.get(keyOf(song.albumId, px))
 
     /** 埋め込みの元画像 (正方形に切られていないもの) を読む。無ければ MediaStore のサムネイル。 */
     private fun fetch(context: Context, song: Song, px: Int): Bitmap? {
@@ -223,6 +225,52 @@ object ArtLoader {
         return raw?.let { squareFit(it, px) }
     }
 
+    private fun boxBlur(bmp: Bitmap, r: Int) {
+        val w = bmp.width
+        val h = bmp.height
+        var a = IntArray(w * h)
+        bmp.getPixels(a, 0, w, 0, 0, w, h)
+        var b = IntArray(w * h)
+        repeat(3) {
+            // 横
+            for (y in 0 until h) {
+                var sr = 0; var sg = 0; var sb = 0
+                val row = y * w
+                for (i in -r..r) {
+                    val px = a[row + i.coerceIn(0, w - 1)]
+                    sr += (px shr 16) and 255; sg += (px shr 8) and 255; sb += px and 255
+                }
+                val n = 2 * r + 1
+                for (x in 0 until w) {
+                    b[row + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+                    val o = a[row + (x - r).coerceIn(0, w - 1)]
+                    val ad = a[row + (x + r + 1).coerceIn(0, w - 1)]
+                    sr += ((ad shr 16) and 255) - ((o shr 16) and 255)
+                    sg += ((ad shr 8) and 255) - ((o shr 8) and 255)
+                    sb += (ad and 255) - (o and 255)
+                }
+            }
+            // 縦
+            for (x in 0 until w) {
+                var sr = 0; var sg = 0; var sb = 0
+                for (i in -r..r) {
+                    val px = b[i.coerceIn(0, h - 1) * w + x]
+                    sr += (px shr 16) and 255; sg += (px shr 8) and 255; sb += px and 255
+                }
+                val n = 2 * r + 1
+                for (y in 0 until h) {
+                    a[y * w + x] = (0xFF shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+                    val o = b[(y - r).coerceIn(0, h - 1) * w + x]
+                    val ad = b[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                    sr += ((ad shr 16) and 255) - ((o shr 16) and 255)
+                    sg += ((ad shr 8) and 255) - ((o shr 8) and 255)
+                    sb += (ad and 255) - (o and 255)
+                }
+            }
+        }
+        bmp.setPixels(a, 0, w, 0, 0, w, h)
+    }
+
     /** 縦長・横長の画像は、全体を収めた正方形にし、余白は同じ画像をぼかして埋める。 */
     private fun squareFit(src: Bitmap, px: Int): Bitmap {
         val w = src.width
@@ -234,15 +282,18 @@ object ArtLoader {
         }
         val out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(out)
-        // 背景: 全面に拡大 (中央) → いったん小さくして戻すことでぼかす
-        val small = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        // 背景: 全面に拡大 → 小さい画像でしっかりぼかす → 滑らかに引き伸ばす
+        val bs = 96
+        val small = Bitmap.createBitmap(bs, bs, Bitmap.Config.ARGB_8888)
         val sc = android.graphics.Canvas(small)
-        val k = maxOf(32f / w, 32f / h)
+        val k = maxOf(bs.toFloat() / w, bs.toFloat() / h)
         val m = android.graphics.Matrix().apply {
-            postScale(k, k); postTranslate((32f - w * k) / 2f, (32f - h * k) / 2f)
+            postScale(k, k); postTranslate((bs - w * k) / 2f, (bs - h * k) / 2f)
         }
         val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
         sc.drawBitmap(src, m, p)
+        val radius = 1 + UiSettings.artBlurLevel * 14 / 10
+        boxBlur(small, radius)
         c.drawBitmap(small, null, android.graphics.Rect(0, 0, px, px), p)
         c.drawColor(0x33000000)
         // 前面: 全体が収まるように
@@ -260,7 +311,7 @@ object ArtLoader {
 
     /** メモリ → ディスクキャッシュ → MediaStore の順に探す。2回目以降はディスクから素早く読める。 */
     suspend fun load(context: Context, song: Song, px: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "v2_${song.albumId}_$px"
+        val key = keyOf(song.albumId, px)
         cache.get(key)?.let { return@withContext it }
         val f = diskFile(context, key)
         if (f.exists()) {
@@ -285,7 +336,7 @@ object ArtLoader {
     /** 起動後に裏で、全アルバムのジャケットをディスクキャッシュへ作っておく (曲送りでの読み込み待ちを無くす)。 */
     suspend fun warmUp(context: Context, songs: List<Song>, px: Int) = withContext(Dispatchers.IO) {
         for (s in songs.distinctBy { it.albumId }) {
-            val key = "v2_${s.albumId}_$px"
+            val key = keyOf(s.albumId, px)
             if (diskFile(context, key).exists()) continue
             try {
                 val bmp = fetch(context, s, px) ?: continue

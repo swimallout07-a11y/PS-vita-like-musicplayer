@@ -1120,9 +1120,10 @@ private fun Header(title: String) {
 @Composable
 private fun rememberArtS(song: Song?, px: Int): Pair<Bitmap?, Boolean> {
     val ctx = LocalContext.current
-    var bmp by remember(song?.albumId, px) { mutableStateOf(song?.let { ArtLoader.peek(it, px) }) }
-    var done by remember(song?.albumId, px) { mutableStateOf(bmp != null || song == null) }
-    LaunchedEffect(song?.albumId, px) {
+    val lv = UiSettings.artBlurLevel
+    var bmp by remember(song?.albumId, px, lv) { mutableStateOf(song?.let { ArtLoader.peek(it, px) }) }
+    var done by remember(song?.albumId, px, lv) { mutableStateOf(bmp != null || song == null) }
+    LaunchedEffect(song?.albumId, px, lv) {
         if (bmp == null && song != null) {
             bmp = ArtLoader.load(ctx, song, px)
             done = true
@@ -2851,6 +2852,9 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             }
             SettingSlider("遠近感の強さ (大きいほど奥行きが強い)", UiSettings.perspective, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.perspective)) {
                 UiSettings.perspective = it; UiSettings.save()
+            }
+            SettingSlider("縦長・横長ジャケットの余白のぼかし (大きいほど強い)", UiSettings.artBlurLevel.toFloat(), 0f..10f, "${UiSettings.artBlurLevel}") {
+                UiSettings.artBlurLevel = it.roundToInt(); UiSettings.save()
             }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
