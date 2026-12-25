@@ -3120,7 +3120,7 @@ private fun CoverGlow(
         if (neonAmount > 0.01f) {
             val half = size / 2f
             val pulse = 0.93f + 0.07f * kotlin.math.sin(ph * 2.3f)
-            val hot = lerp(c0, Color.White, 0.55f)
+            val hot = androidx.compose.ui.graphics.lerp(c0, Color.White, 0.55f)
             val reach = size * 0.16f * UiSettings.neonSpread
             val layers = 9
             for (i in layers downTo 1) {
@@ -3128,7 +3128,7 @@ private fun CoverGlow(
                 val grow = reach * f
                 val al = (0.30f * neonAmount * pulse * (1f - f) * (1f - f) + 0.02f * neonAmount).coerceIn(0f, 0.8f)
                 drawRoundRect(
-                    color = lerp(c0, hot, 1f - f).copy(alpha = al),
+                    color = androidx.compose.ui.graphics.lerp(c0, hot, 1f - f).copy(alpha = al),
                     topLeft = Offset(cx - half - grow, cy - half - grow),
                     size = androidx.compose.ui.geometry.Size(size + grow * 2f, size + grow * 2f),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + size * 0.02f),
