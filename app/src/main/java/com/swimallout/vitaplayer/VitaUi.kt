@@ -655,7 +655,17 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             )
             val glowAmt = glowOn * (1f - p)
             // 色を先に計算しておくため、オンのあいだは常に組み込む (描くのは光が出ているときだけ)
-            if (UiSettings.glowLeak) CoverGlow(current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength)
+            // 水面は最小化したジャケットの足元に固定。ジャケットが水面に近づくほど、水面の光と映り込みが出てくる
+            val waterY = thumbY + thumbW
+            val gapPx = (waterY - (top + w)).coerceAtLeast(0f)
+            val near = (1f - gapPx / (thumbW * 3f)).coerceIn(0f, 1f)
+            if (UiSettings.glowLeak) {
+                CoverGlow(
+                    current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
+                    floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
+                    floorAmount = glowOn * UiSettings.glowLeakStrength * near * near,
+                )
+            }
 
             val lib2 = library
             val shown = entries.mapNotNull { e ->
@@ -687,6 +697,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         pivotX = if (isCur) lerp(1f, 0.5f, p) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
+                        // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
+                        attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
+                        waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
+                        waterAlpha = if (isCur) near * near * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
@@ -1301,6 +1315,9 @@ private fun ArtWithReflection(
     pivotX: Float = 0.5f,
     rotZ: Float = 0f,
     reflection: Float = 0.3f,
+    attachedAlpha: Float = 1f,
+    waterGap: Dp = 0.dp,
+    waterAlpha: Float = 0f,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
@@ -1333,28 +1350,40 @@ private fun ArtWithReflection(
                 }
             }
         }
-        Canvas(
-            Modifier
-                .size(width = side, height = side * reflection)
-                .clipToBounds()
-                .graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                    alpha = (1f - flip * 2f).coerceIn(0f, 1f)
-                }
-        ) {
-            val s = size.width
-            if (bmp != null) {
-                withTransform({ scale(1f, -1f, Offset(s / 2f, s / 2f)) }) {
-                    drawImage(bmp.asImageBitmap(), dstSize = IntSize(s.toInt(), s.toInt()))
-                }
-            } else {
-                drawRect(Color(0x22FFFFFF))
+        Box(Modifier.size(width = side, height = side * reflection)) {
+            ReflectionLayer(bmp, side, side * reflection, attachedAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier)
+            if (waterAlpha > 0.01f) {
+                // 水面を境に鏡写しになる位置 (ジャケットの下端から、水面までの距離の2倍下)
+                ReflectionLayer(bmp, side, side * reflection, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap))
             }
-            drawRect(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.Transparent)),
-                blendMode = BlendMode.DstIn,
-            )
         }
+    }
+}
+
+@Composable
+private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier) {
+    if (alpha <= 0.005f) return
+    Canvas(
+        modifier
+            .size(width = side, height = height)
+            .clipToBounds()
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+                this.alpha = alpha
+            }
+    ) {
+        val s = size.width
+        if (bmp != null) {
+            withTransform({ scale(1f, -1f, Offset(s / 2f, s / 2f)) }) {
+                drawImage(bmp.asImageBitmap(), dstSize = IntSize(s.toInt(), s.toInt()))
+            }
+        } else {
+            drawRect(Color(0x22FFFFFF))
+        }
+        drawRect(
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.Transparent)),
+            blendMode = BlendMode.DstIn,
+        )
     }
 }
 
@@ -2579,7 +2608,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("背景画像", "好きな画像を背景に。ぼかし・明るさなど", ) { onOpen("bgimage", "背景画像") }
                     CategoryRow("ガラスの質感", "ボタンの透明度・屈折・反射・色") { onOpen("glass", "ガラスの質感") }
                     CategoryRow("再生画面", "ジャケットの大きさ・位置・操作の細かい設定") { onOpen("player", "再生画面") }
-                    CategoryRow("ジャケットの光", "最小化したジャケットから漏れる光 (水面・さざ波など)") { onOpen("lamp", "ジャケットの光") }
+                    CategoryRow("ジャケットの光", "最小化したジャケットから漏れる光 (水面の光だまりなど)") { onOpen("lamp", "ジャケットの光") }
                     CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
@@ -2708,7 +2737,6 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                         UiSettings.glowSpeed = it; UiSettings.save()
                     }
                     SettingSwitch("水面の光だまりと映り込み (ウユニ塩湖風)", UiSettings.glowFloor) { UiSettings.glowFloor = it; UiSettings.save() }
-                    SettingSwitch("さざ波", UiSettings.glowRipple) { UiSettings.glowRipple = it; UiSettings.save() }
                 }
                 "playerbg" -> {
             SectionTitle("再生画面の背景")
@@ -2856,7 +2884,10 @@ private object PaletteCache {
  * ジャケットの周りのやわらかい光、水面に広がる光だまり、ゆっくり広がるさざ波、足元に伸びる光の映り込み。
  */
 @Composable
-private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Float) {
+private fun CoverGlow(
+    song: Song?, cx: Float, cy: Float, size: Float, amount: Float,
+    floorX: Float, floorY: Float, floorSize: Float, floorAmount: Float,
+) {
     val ctx = LocalContext.current
     val pal by produceState(PaletteCache.get(song?.albumId), song?.albumId) {
         val sg = song ?: return@produceState
@@ -2873,7 +2904,7 @@ private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Fl
     val c0 by animateColorAsState(colors?.get(1) ?: fb, tween(1200), label = "g0")
     val c1 by animateColorAsState(colors?.get(2) ?: fb, tween(1200), label = "g1")
     val c2 by animateColorAsState(colors?.get(3) ?: fb, tween(1200), label = "g2")
-    val active = amount > 0.01f && colors != null
+    val active = (amount > 0.01f || floorAmount > 0.01f) && colors != null
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -2891,48 +2922,35 @@ private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Fl
         val ph = t * (2f * Math.PI.toFloat() / 11f)
         val s = UiSettings.glowSpread
         val cs = listOf(c0, c1, c2)
-        val floorY = cy + size / 2f
-        // 水面に広がる光だまり (横長のだ円)
-        if (UiSettings.glowFloor) {
-            val ctr = Offset(cx + kotlin.math.sin(ph) * size * 0.06f, floorY + size * 0.08f)
-            val rx = size * 2.1f * s
+        // 水面は固定。光源 (ジャケット) が近づくほど、水面の光が強くなる
+        if (UiSettings.glowFloor && floorAmount > 0.01f) {
+            val fa = floorAmount
+            val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY + floorSize * 0.08f)
+            val rx = floorSize * 2.1f * s
             withTransform({ scale(1f, 0.24f, pivot = ctr) }) {
                 for (k in 0 until 2) {
                     val col = cs[k]
-                    val al = (0.50f * amount * (0.88f + 0.12f * kotlin.math.sin(ph * 1.4f + k * 2f))).coerceIn(0f, 0.85f)
+                    val al = (0.50f * fa * (0.88f + 0.12f * kotlin.math.sin(ph * 1.4f + k * 2f))).coerceIn(0f, 0.85f)
                     drawCircle(
                         Brush.radialGradient(listOf(col.copy(alpha = al), col.copy(alpha = al * 0.3f), Color.Transparent), center = ctr, radius = rx * (1f - k * 0.35f)),
                         radius = rx * (1f - k * 0.35f), center = ctr,
                     )
                 }
-                // さざ波: 中心からゆっくり外へ広がって消える輪
-                if (UiSettings.glowRipple) {
-                    for (k in 0 until 3) {
-                        val u = ((t / 7f) + k / 3f) % 1f
-                        val r = rx * (0.12f + 0.88f * u)
-                        val al = (1f - u) * (1f - u) * 0.42f * amount
-                        drawCircle(
-                            Color.White.copy(alpha = al.coerceIn(0f, 0.6f)),
-                            radius = r, center = ctr,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = size * 0.035f),
-                        )
-                    }
-                }
             }
-            // 水面に映るランプの光の柱 (縦に細く伸び、水のゆらぎで少し揺れる)
+            // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
-            val sway = kotlin.math.sin(ph * 2f) * size * 0.03f
-            val rc = Offset(cx + sway, floorY + size * 0.55f * s)
+            val sway = kotlin.math.sin(ph * 2f) * floorSize * 0.03f
+            val rc = Offset(cx + sway, floorY + floorSize * 0.55f * s)
             withTransform({ scale(0.30f, 1.0f, pivot = rc) }) {
-                val rr = size * 0.95f * s
+                val rr = floorSize * 0.95f * s
                 drawCircle(
-                    Brush.radialGradient(listOf(col.copy(alpha = 0.45f * amount), col.copy(alpha = 0.12f * amount), Color.Transparent), center = rc, radius = rr),
+                    Brush.radialGradient(listOf(col.copy(alpha = 0.45f * fa), col.copy(alpha = 0.12f * fa), Color.Transparent), center = rc, radius = rr),
                     radius = rr, center = rc,
                 )
             }
         }
         // ランプの周りのやわらかい光
-        for (k in 0 until 3) {
+        if (amount > 0.01f) for (k in 0 until 3) {
             val a = ph + k * 2.1f
             val center = Offset(cx + kotlin.math.cos(a) * size * 0.14f, cy + kotlin.math.sin(a * 0.8f) * size * 0.14f)
             val r = size * (1.15f + 0.10f * kotlin.math.sin(ph * 1.3f + k * 1.7f)) * s
