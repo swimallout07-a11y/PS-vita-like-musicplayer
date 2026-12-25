@@ -651,10 +651,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val top = lerp(thumbY, pr.top - (UiSettings.frontSize - 1f) * pr.width * 0.4f, p)
 
             // 再生中は、最小化したジャケットの色が周りに漏れてゆっくり揺れる。最小化へ向かう間もジャケットに付いてくる
-            val glowOn by animateFloatAsState(
-                if (UiSettings.glowLeak && state.isPlaying) 1f else 0f, tween(900), label = "glowOn",
+            val playOn by animateFloatAsState(
+                if (UiSettings.glowLeak && state.isPlaying) 1f else 0f, tween(900), label = "playOn",
             )
+            // 停止中は、火を消したランタンのように暗くなる (完全には消えない)
+            val glowOn = if (UiSettings.glowLeak) UiSettings.glowOff + (1f - UiSettings.glowOff) * playOn else 0f
             val glowAmt = glowOn * (1f - p)
+            val neonAmt = if (UiSettings.neon) playOn * (1f - p) * UiSettings.neonStrength else 0f
             // 色を先に計算しておくため、オンのあいだは常に組み込む (描くのは光が出ているときだけ)
             // 水面は最小化したジャケットの足元に固定。ジャケットが水面に近づくほど、水面の光と映り込みが出てくる
             // ジャケットは水面から少し浮いている。水面との間に隙間があるので、映り込みは鏡写しで離れて見える
@@ -709,7 +712,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 CoverGlow(
                     current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
-                    floorAmount = glowOn * UiSettings.glowLeakStrength * waterNear * waterNear,
+                    floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear,
+                    neonAmount = neonAmt,
                 )
             }
 
@@ -2863,11 +2867,27 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 }
                 "lamp" -> {
                     SettingSwitch("再生中、最小化したジャケットから光を漏らす", UiSettings.glowLeak) { UiSettings.glowLeak = it; UiSettings.save() }
-                    SettingSlider("光の強さ", UiSettings.glowLeakStrength, 0.2f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
+                    SettingSlider("ジャケット側の光の強さ", UiSettings.glowLeakStrength, 0.2f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
                         UiSettings.glowLeakStrength = it; UiSettings.save()
                     }
-                    SettingSlider("光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
+                    SettingSlider("ジャケット側の光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
                         UiSettings.glowSpread = it; UiSettings.save()
+                    }
+                    SettingSlider("反射した地面側の光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
+                        UiSettings.floorStrength = it; UiSettings.save()
+                    }
+                    SettingSlider("反射した地面側の光の広がり", UiSettings.floorSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.floorSpread)}") {
+                        UiSettings.floorSpread = it; UiSettings.save()
+                    }
+                    SettingSlider("停止中の明るさ (0%で完全に消灯)", UiSettings.glowOff, 0f..0.5f, "${(UiSettings.glowOff * 100).roundToInt()}%") {
+                        UiSettings.glowOff = it; UiSettings.save()
+                    }
+                    SettingSwitch("再生中、ジャケットのふちをネオンのように光らせる", UiSettings.neon) { UiSettings.neon = it; UiSettings.save() }
+                    SettingSlider("ネオンの強さ", UiSettings.neonStrength, 0.2f..2f, "${(UiSettings.neonStrength * 100).roundToInt()}%") {
+                        UiSettings.neonStrength = it; UiSettings.save()
+                    }
+                    SettingSlider("ネオンの広がり", UiSettings.neonSpread, 0.3f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.neonSpread)}") {
+                        UiSettings.neonSpread = it; UiSettings.save()
                     }
                     SettingSlider("揺れの速さ", UiSettings.glowSpeed, 0.2f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpeed)}") {
                         UiSettings.glowSpeed = it; UiSettings.save()
@@ -3023,6 +3043,7 @@ private object PaletteCache {
 private fun CoverGlow(
     song: Song?, cx: Float, cy: Float, size: Float, amount: Float,
     floorX: Float, floorY: Float, floorSize: Float, floorAmount: Float,
+    neonAmount: Float = 0f,
 ) {
     val ctx = LocalContext.current
     val pal by produceState(PaletteCache.get(song?.albumId), song?.albumId) {
@@ -3040,7 +3061,7 @@ private fun CoverGlow(
     val c0 by animateColorAsState(colors?.get(1) ?: fb, tween(1200), label = "g0")
     val c1 by animateColorAsState(colors?.get(2) ?: fb, tween(1200), label = "g1")
     val c2 by animateColorAsState(colors?.get(3) ?: fb, tween(1200), label = "g2")
-    val active = (amount > 0.01f || floorAmount > 0.01f) && colors != null
+    val active = (amount > 0.01f || floorAmount > 0.01f || neonAmount > 0.01f) && colors != null
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -3057,16 +3078,17 @@ private fun CoverGlow(
         val t = time
         val ph = t * (2f * Math.PI.toFloat() / 11f)
         val s = UiSettings.glowSpread
+        val fs = UiSettings.floorSpread
         val cs = listOf(c0, c1, c2)
         // 水面は固定。光源 (ジャケット) が近づくほど、水面の光が強くなる
         if (UiSettings.glowFloor && floorAmount > 0.01f) {
             val fa = floorAmount
             val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY)
-            val rx = floorSize * 3.8f * s
+            val rx = floorSize * 3.8f * fs
             // 水面のつや: 水面の高さから下へ、ほんのり明るい面 (地面と水面を分ける)
             val sc = Offset(floorX, floorY + floorSize * 0.45f)
             withTransform({ scale(1f, 0.28f, pivot = sc) }) {
-                val sr = floorSize * 5.0f * s
+                val sr = floorSize * 5.0f * fs
                 drawCircle(
                     Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f * fa), Color.White.copy(alpha = 0.03f * fa), Color.Transparent), center = sc, radius = sr),
                     radius = sr, center = sc,
@@ -3085,14 +3107,42 @@ private fun CoverGlow(
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
             val sway = kotlin.math.sin(ph * 2f) * floorSize * 0.03f
-            val rc = Offset(cx + sway, floorY + floorSize * 0.9f * s)
+            val rc = Offset(cx + sway, floorY + floorSize * 0.9f * fs)
             withTransform({ scale(0.42f, 1.0f, pivot = rc) }) {
-                val rr = floorSize * 1.9f * s
+                val rr = floorSize * 1.9f * fs
                 drawCircle(
                     Brush.radialGradient(listOf(col.copy(alpha = 0.45f * fa), col.copy(alpha = 0.12f * fa), Color.Transparent), center = rc, radius = rr),
                     radius = rr, center = rc,
                 )
             }
+        }
+        // ネオンサインのように、ジャケットの縁そのものが光る
+        if (neonAmount > 0.01f) {
+            val half = size / 2f
+            val pulse = 0.93f + 0.07f * kotlin.math.sin(ph * 2.3f)
+            val hot = lerp(c0, Color.White, 0.55f)
+            val reach = size * 0.16f * UiSettings.neonSpread
+            val layers = 9
+            for (i in layers downTo 1) {
+                val f = i / layers.toFloat()
+                val grow = reach * f
+                val al = (0.30f * neonAmount * pulse * (1f - f) * (1f - f) + 0.02f * neonAmount).coerceIn(0f, 0.8f)
+                drawRoundRect(
+                    color = lerp(c0, hot, 1f - f).copy(alpha = al),
+                    topLeft = Offset(cx - half - grow, cy - half - grow),
+                    size = androidx.compose.ui.geometry.Size(size + grow * 2f, size + grow * 2f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + size * 0.02f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = reach / layers * 2.2f),
+                )
+            }
+            // ふちの芯 (白に近い細い線)
+            drawRoundRect(
+                color = hot.copy(alpha = (0.85f * neonAmount * pulse).coerceIn(0f, 1f)),
+                topLeft = Offset(cx - half - 1.5f, cy - half - 1.5f),
+                size = androidx.compose.ui.geometry.Size(size + 3f, size + 3f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size * 0.02f),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = size * 0.012f),
+            )
         }
         // ランプの周りのやわらかい光
         if (amount > 0.01f) for (k in 0 until 3) {

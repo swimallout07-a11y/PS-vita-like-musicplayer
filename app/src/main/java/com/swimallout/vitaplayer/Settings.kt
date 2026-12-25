@@ -61,6 +61,12 @@ object UiSettings {
     var perspective by mutableFloatStateOf(1f)    // 遠近感の強さ
     var glowSpeed by mutableFloatStateOf(1f)
     var glowFloor by mutableStateOf(true)
+    var floorStrength by mutableFloatStateOf(1f)    // 水面側の光の強さ
+    var floorSpread by mutableFloatStateOf(1f)      // 水面側の光の広がり
+    var glowOff by mutableFloatStateOf(0.10f)       // 停止中の明るさ (消したランタン)
+    var neon by mutableStateOf(true)                // 再生中、ジャケット自体を発光させる
+    var neonStrength by mutableFloatStateOf(1f)
+    var neonSpread by mutableFloatStateOf(1f)
 
     val tintColor get() = Color(tint)
     val glowColor get() = Color(glow)
@@ -106,6 +112,12 @@ object UiSettings {
         artBlurLevel = p.getInt("artBlurLevel", artBlurLevel)
         glowSpeed = p.getFloat("glowSpeed", glowSpeed)
         glowFloor = p.getBoolean("glowFloor", glowFloor)
+        floorStrength = p.getFloat("floorStrength", floorStrength)
+        floorSpread = p.getFloat("floorSpread", floorSpread)
+        glowOff = p.getFloat("glowOff", glowOff)
+        neon = p.getBoolean("neon", neon)
+        neonStrength = p.getFloat("neonStrength", neonStrength)
+        neonSpread = p.getFloat("neonSpread", neonSpread)
     }
 
     fun save() {
@@ -118,7 +130,7 @@ object UiSettings {
             ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
             ?.putBoolean("bgImageOn", bgImageOn)?.putInt("bgImageVer", bgImageVer)
             ?.putFloat("bgImgBlur", bgImgBlur)?.putFloat("bgImgBright", bgImgBright)
-            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("perspective", perspective)?.putInt("artBlurLevel", artBlurLevel)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
+            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("perspective", perspective)?.putInt("artBlurLevel", artBlurLevel)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("floorStrength", floorStrength)?.putFloat("floorSpread", floorSpread)?.putFloat("glowOff", glowOff)?.putBoolean("neon", neon)?.putFloat("neonStrength", neonStrength)?.putFloat("neonSpread", neonSpread)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
             ?.apply()
     }
 
