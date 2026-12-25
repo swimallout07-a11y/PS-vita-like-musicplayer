@@ -708,9 +708,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 val vv = state.curV + spinDir
                 entries.firstOrNull { it.v == vv }?.let { library?.byId?.get(it.id) }
             }
+            val glowColors = rememberGlowColors(current)
             if (UiSettings.glowLeak) {
                 CoverGlow(
-                    current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
+                    glowColors, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
                     floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear,
                 )
@@ -762,6 +763,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
                         dim = (near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread,
                         neon = if (isCur) neonAmt else 0f,
+                        neonColor = glowColors[0],
                         spinY = if (isCur) spinNow else 0f,
                         spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
@@ -1423,6 +1425,7 @@ private fun ArtWithReflection(
     spinSong: Song? = null,
     dim: Float = 0f,
     neon: Float = 0f,
+    neonColor: Color = Color.Transparent,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
@@ -1447,7 +1450,7 @@ private fun ArtWithReflection(
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
         if (flip <= 0.001f || back == null || showBack) {
             // 傾いた面は、奥側を暗く・手前側を明るくして、板に厚みと奥行きがあるように見せる
-            val neonCol = PaletteCache.get(artSong?.albumId)?.getOrNull(1)
+            val neonCol = neonColor.takeIf { it.alpha > 0f }
             val neonPulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
                 0.93f, 1f,
                 androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
@@ -3068,16 +3071,9 @@ private object PaletteCache {
     @Synchronized fun put(id: Long, c: List<Color>) { map[id] = c }
 }
 
-/**
- * ウユニ塩湖の上に、ジャケットでできたランプが立っているような光。
- * ジャケットの周りのやわらかい光、水面に広がる光だまり、ゆっくり広がるさざ波、足元に伸びる光の映り込み。
- */
+/** 光とネオンが同じ色・同じタイミングで変わるように、色を1か所で作る。曲が変わると約1.2秒でゆっくり次の色へ。 */
 @Composable
-private fun CoverGlow(
-    song: Song?, cx: Float, cy: Float, size: Float, amount: Float,
-    floorX: Float, floorY: Float, floorSize: Float, floorAmount: Float,
-    neonAmount: Float = 0f,
-) {
+private fun rememberGlowColors(song: Song?): List<Color> {
     val ctx = LocalContext.current
     val pal by produceState(PaletteCache.get(song?.albumId), song?.albumId) {
         val sg = song ?: return@produceState
@@ -3094,7 +3090,22 @@ private fun CoverGlow(
     val c0 by animateColorAsState(colors?.get(1) ?: fb, tween(1200), label = "g0")
     val c1 by animateColorAsState(colors?.get(2) ?: fb, tween(1200), label = "g1")
     val c2 by animateColorAsState(colors?.get(3) ?: fb, tween(1200), label = "g2")
-    val active = (amount > 0.01f || floorAmount > 0.01f || neonAmount > 0.01f) && colors != null
+    return listOf(c0, c1, c2)
+}
+
+/**
+ * ウユニ塩湖の上に、ジャケットでできたランプが立っているような光。
+ * ジャケットの周りのやわらかい光、水面に広がる光だまり、ゆっくり広がるさざ波、足元に伸びる光の映り込み。
+ */
+@Composable
+private fun CoverGlow(
+    gc: List<Color>, cx: Float, cy: Float, size: Float, amount: Float,
+    floorX: Float, floorY: Float, floorSize: Float, floorAmount: Float,
+) {
+    val c0 = gc[0]
+    val c1 = gc[1]
+    val c2 = gc[2]
+    val active = (amount > 0.01f || floorAmount > 0.01f) && c0.alpha > 0f
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -3148,34 +3159,6 @@ private fun CoverGlow(
                     radius = rr, center = rc,
                 )
             }
-        }
-        // ネオンサインのように、ジャケットの縁そのものが光る
-        if (neonAmount > 0.01f) {
-            val half = size / 2f
-            val pulse = 0.93f + 0.07f * kotlin.math.sin(ph * 2.3f)
-            val hot = androidx.compose.ui.graphics.lerp(c0, Color.White, 0.55f)
-            val reach = size * 0.16f * UiSettings.neonSpread
-            val layers = 9
-            for (i in layers downTo 1) {
-                val f = i / layers.toFloat()
-                val grow = reach * f
-                val al = (0.30f * neonAmount * pulse * (1f - f) * (1f - f) + 0.02f * neonAmount).coerceIn(0f, 0.8f)
-                drawRoundRect(
-                    color = androidx.compose.ui.graphics.lerp(c0, hot, 1f - f).copy(alpha = al),
-                    topLeft = Offset(cx - half - grow, cy - half - grow),
-                    size = androidx.compose.ui.geometry.Size(size + grow * 2f, size + grow * 2f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + size * 0.02f),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = reach / layers * 2.2f),
-                )
-            }
-            // ふちの芯 (白に近い細い線)
-            drawRoundRect(
-                color = hot.copy(alpha = (0.85f * neonAmount * pulse).coerceIn(0f, 1f)),
-                topLeft = Offset(cx - half - 1.5f, cy - half - 1.5f),
-                size = androidx.compose.ui.geometry.Size(size + 3f, size + 3f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size * 0.02f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = size * 0.012f),
-            )
         }
         // ランプの周りのやわらかい光
         if (amount > 0.01f) for (k in 0 until 3) {
