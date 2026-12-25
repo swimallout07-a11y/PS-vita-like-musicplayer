@@ -86,6 +86,23 @@ object Theme {
         return Brush.verticalGradient(0f to top, 0.5f to mid, 0.82f to low, 1f to bottom)
     }
 
+    /** 起動直後 (画面が描かれる前) の窓の色。設定の背景に合わせる。 */
+    fun windowColor(ctx: Context): Int {
+        val dark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return when (UiSettings.bgMode) {
+            1 -> if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            2 -> android.graphics.Color.BLACK
+            3 -> android.graphics.Color.WHITE
+            else -> {
+                if (isDefault) 0xFF6A2DD2.toInt() else {
+                    val p = parts(base)
+                    hsv(p[0] - 16f, p[1], p[2] * 0.75f).let { android.graphics.Color.argb(255, (it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
+                }
+            }
+        }
+    }
+
     /** ガラスボタン本体の3色 (上・中・下)。 */
     fun glass(): Triple<Color, Color, Color> {
         val p = parts(base)

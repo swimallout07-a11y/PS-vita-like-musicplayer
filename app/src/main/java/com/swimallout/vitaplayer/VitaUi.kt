@@ -665,13 +665,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             // 最小化したジャケットを横にスワイプ: 回転して裏から次/前の曲が出てくる
             val spinAnim = remember { androidx.compose.animation.core.Animatable(0f) }
             var spinPending by remember { mutableIntStateOf(0) }
+            var spinOrigin by remember { mutableIntStateOf(Int.MIN_VALUE) }
             LaunchedEffect(state.curV) {
                 if (spinPending != 0) { spinAnim.snapTo(0f); spinPending = 0 }
             }
             LaunchedEffect(spinPending) {
                 if (spinPending != 0) { delay(1500); if (spinPending != 0) { spinAnim.snapTo(0f); spinPending = 0 } }
             }
-            val spinDir = if (spinAnim.value < 0f) 1 else if (spinAnim.value > 0f) -1 else 0
+            // 曲が切り替わった後は、回転の名残が新しいジャケットに掛からないようにする
+            val spinNow = if (state.curV == spinOrigin) spinAnim.value else 0f
+            val spinDir = if (spinNow < 0f) 1 else if (spinNow > 0f) -1 else 0
             val spinSongObj = if (spinDir == 0) null else {
                 val vv = state.curV + spinDir
                 entries.firstOrNull { it.v == vv }?.let { library?.byId?.get(it.id) }
@@ -719,7 +722,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
                         dim = (near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread,
-                        spinY = if (isCur) spinAnim.value else 0f,
+                        spinY = if (isCur) spinNow else 0f,
                         spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
@@ -743,6 +746,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     val hasN = state.hasNext
                                     val hasP = state.hasPrevious
                                     detectHorizontalDragGestures(
+                                        onDragStart = { spinOrigin = state.curV },
                                         onDragEnd = {
                                             rootScope.launch {
                                                 val a = spinAnim.value
@@ -1968,8 +1972,10 @@ private fun PlayerScreen(
         val slot = Modifier
             .size(artSize, artSize * (if (landscape) 1.3f else 1.2f))
             .onGloballyPositioned { onArtSlot(it.boundsInRoot()) }
+        // alpha をかけるとき、別バッファを使うと中身が切れるので、描画ごとにかける方式にする
         val fadeMod = Modifier.graphicsLayer {
             alpha = ((progress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
         if (landscape) {
@@ -1982,7 +1988,7 @@ private fun PlayerScreen(
             ) {
                 Spacer(slot)
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().then(fadeMod).offset(y = UiSettings.controlsY.dp),
+                    Modifier.weight(1f).fillMaxHeight().offset(y = UiSettings.controlsY.dp).then(fadeMod),
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
                     info()
@@ -2001,7 +2007,7 @@ private fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Spacer(slot)
-                Column(fadeMod.offset(y = UiSettings.controlsY.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.offset(y = UiSettings.controlsY.dp).then(fadeMod), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     info()
                     seek()
                     controls()
@@ -3009,17 +3015,17 @@ private fun CoverGlow(
         if (UiSettings.glowFloor && floorAmount > 0.01f) {
             val fa = floorAmount
             val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY)
-            val rx = floorSize * 2.1f * s
+            val rx = floorSize * 3.8f * s
             // 水面のつや: 水面の高さから下へ、ほんのり明るい面 (地面と水面を分ける)
             val sc = Offset(floorX, floorY + floorSize * 0.45f)
             withTransform({ scale(1f, 0.28f, pivot = sc) }) {
-                val sr = floorSize * 3.0f * s
+                val sr = floorSize * 5.0f * s
                 drawCircle(
                     Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f * fa), Color.White.copy(alpha = 0.03f * fa), Color.Transparent), center = sc, radius = sr),
                     radius = sr, center = sc,
                 )
             }
-            withTransform({ scale(1f, 0.16f, pivot = ctr) }) {
+            withTransform({ scale(1f, 0.20f, pivot = ctr) }) {
                 for (k in 0 until 2) {
                     val col = cs[k]
                     val al = (0.50f * fa * (0.88f + 0.12f * kotlin.math.sin(ph * 1.4f + k * 2f))).coerceIn(0f, 0.85f)
@@ -3032,9 +3038,9 @@ private fun CoverGlow(
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
             val sway = kotlin.math.sin(ph * 2f) * floorSize * 0.03f
-            val rc = Offset(cx + sway, floorY + floorSize * 0.55f * s)
-            withTransform({ scale(0.30f, 1.0f, pivot = rc) }) {
-                val rr = floorSize * 0.95f * s
+            val rc = Offset(cx + sway, floorY + floorSize * 0.9f * s)
+            withTransform({ scale(0.42f, 1.0f, pivot = rc) }) {
+                val rr = floorSize * 1.9f * s
                 drawCircle(
                     Brush.radialGradient(listOf(col.copy(alpha = 0.45f * fa), col.copy(alpha = 0.12f * fa), Color.Transparent), center = rc, radius = rr),
                     radius = rr, center = rc,

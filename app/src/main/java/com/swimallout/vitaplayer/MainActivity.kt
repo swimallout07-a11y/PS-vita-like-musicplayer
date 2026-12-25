@@ -35,6 +35,9 @@ class MainActivity : ComponentActivity() {
                     .show()
             }
         }
+        // 起動直後の窓の色を、設定した背景に合わせる (設定を読む前は紫が見えてしまうため)
+        UiSettings.load(this)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Theme.windowColor(this)))
         player = PlayerController(this)
         setContent {
             VitaApp(player, resumeTick.intValue)
