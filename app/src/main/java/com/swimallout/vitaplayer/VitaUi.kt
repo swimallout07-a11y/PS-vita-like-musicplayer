@@ -114,6 +114,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
@@ -200,12 +201,6 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.random.Random
 
-private val VitaBrush = Brush.verticalGradient(
-    0f to Color(0xFF6A2DD2),
-    0.5f to Color(0xFFA83DE0),
-    0.82f to Color(0xFFDC5BE0),
-    1f to Color(0xFFF08AEA),
-)
 private val Lime = Color(0xFFC6F05A)
 
 sealed interface Screen {
@@ -216,6 +211,7 @@ sealed interface Screen {
     data object Player : Screen
     data object Equalizer : Screen
     data object Settings : Screen
+    data class SettingsSection(val id: String, val title: String) : Screen
     data object Playlists : Screen
     data object Queue : Screen
     data object Exclude : Screen
@@ -493,10 +489,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     ) {
       // ガラスのボタンが透かして見る「背景」。ボタン自身は含めない。
       Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
-        Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(VitaBrush)) {
+        Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(Theme.brush())) {
+          BackgroundImage()
           Decor()
           // 再生画面だけ: ジャケットの色がゆっくり動く背景 (Apple Music 風)
-          ArtBackground(current, visible = screen == Screen.Player && !exiting)
+          ArtBackground(current, visible = screen == Screen.Player && !exiting && !(UiSettings.bgImageOn && UiSettings.bgImgPlayer))
         }
         CompositionLocalProvider(LocalBackdrop provides bgBackdrop) {
         val lib = library
@@ -560,7 +557,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
                                 Screen.Queue -> QueueScreen(pc, state, lib)
-                                Screen.Settings -> SettingsScreen(pc, onExclude = { push(Screen.Exclude) })
+                                Screen.Settings -> SettingsScreen(pc, null, { id, t -> push(Screen.SettingsSection(id, t)) }, onExclude = { push(Screen.Exclude) })
+                                is Screen.SettingsSection -> SettingsScreen(pc, scr.id, { _, _ -> }, onExclude = { push(Screen.Exclude) })
                                 Screen.Exclude -> ExcludeScreen(rawSongs ?: emptyList()) { list ->
                                     push(Screen.TagEdit(list.map { it.id }, "${list.size}曲"))
                                 }
@@ -877,11 +875,12 @@ private fun Modifier.glass(corner: Dp, pressed: Boolean = false): Modifier = dra
     val h = size.height
     val cr = CornerRadius(r, r)
     // 本体
+    val gc = Theme.glass()
     drawRoundRect(
         Brush.verticalGradient(
-            0f to Color(0xFFA24FD8),
-            0.5f to Color(0xFF7E2AC0),
-            1f to Color(0xFFC06BE8),
+            0f to gc.first,
+            0.5f to gc.second,
+            1f to gc.third,
         ),
         cornerRadius = cr,
     )
@@ -919,11 +918,12 @@ private fun Modifier.glass(corner: Dp, pressed: Boolean = false): Modifier = dra
 private fun Modifier.glassCircle(): Modifier = drawBehind {
     val w = size.width
     val h = size.height
+    val cc = Theme.glassCircle()
     drawCircle(
         Brush.verticalGradient(
-            0f to Color(0xFFD27CF2),
-            0.55f to Color(0xFFA33FD6),
-            1f to Color(0xFFD283F0),
+            0f to cc.first,
+            0.55f to cc.second,
+            1f to cc.third,
         )
     )
     drawCircle(
@@ -1055,7 +1055,7 @@ private fun FileInfoPanel(info: List<Pair<String, String>>?) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xF22A1066), Color(0xF25A22A8))))
+            .background(Brush.verticalGradient(Theme.deep().let { listOf(it.first.copy(alpha = 0.95f), it.second.copy(alpha = 0.95f)) }))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         if (info == null) {
@@ -2208,7 +2208,7 @@ private fun ListSlider(state: androidx.compose.foundation.lazy.LazyListState, he
                     .offset(x = (-44).dp, y = y + (th - 60.dp) / 2)
                     .graphicsLayer { this.alpha = bubbleA }
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xE6B48CF0), Color(0xE67A44C8))))
+                    .background(Brush.verticalGradient(Theme.glass().let { listOf(it.first.copy(alpha = 0.9f), it.second.copy(alpha = 0.9f)) }))
                     .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -2486,11 +2486,68 @@ private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: 
 }
 
 @Composable
-private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
+private fun CategoryRow(title: String, sub: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp)) {
+        Text(title + "  >", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Text(sub, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = Color(0x30FFFFFF))
+    }
+}
+
+private val ThemePresets = listOf(
+    "パープル" to 0xFFA83DE0.toInt(), "ブルー" to 0xFF3D7BE0.toInt(), "スカイ" to 0xFF3DB8E0.toInt(),
+    "ティール" to 0xFF2EC4B6.toInt(), "グリーン" to 0xFF4CC25A.toInt(), "ライム" to 0xFF9BCB2E.toInt(),
+    "イエロー" to 0xFFE0C23D.toInt(), "オレンジ" to 0xFFE08A3D.toInt(), "レッド" to 0xFFE0453D.toInt(),
+    "ピンク" to 0xFFE03D9B.toInt(), "ローズ" to 0xFFD05A7A.toInt(), "グレー" to 0xFF808090.toInt(),
+)
+
+@Composable
+private fun ColorPickerBlock(title: String, color: Int, noneLabel: String, onChange: (Int) -> Unit) {
+    val hsv = remember(color) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(if (color == 0) 0xFFA83DE0.toInt() else color, it) }
+    }
+    fun set(h: Float, s: Float, v: Float) = onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)))
+    Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.clip(RoundedCornerShape(50)).background(if (color == 0) Lime else Color(0x33FFFFFF))
+                .clickable { onChange(0) }.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) { Text(noneLabel, color = if (color == 0) Color(0xFF2A1060) else Color.White, fontSize = 14.sp) }
+        for ((_, c) in ThemePresets) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(Color(c))
+                    .border(if (color == c) 3.dp else 1.dp, if (color == c) Color.White else Color(0x66FFFFFF), CircleShape)
+                    .clickable { onChange(c) }
+            )
+        }
+    }
+    SettingSlider("色相", hsv[0], 0f..360f, "${hsv[0].roundToInt()}°") { set(it, hsv[1], hsv[2]) }
+    SettingSlider("鮮やかさ", hsv[1], 0.15f..1f, "${(hsv[1] * 100).roundToInt()}%") { set(hsv[0], it, hsv[2]) }
+    SettingSlider("明るさ", hsv[2], 0.35f..1f, "${(hsv[2] * 100).roundToInt()}%") { set(hsv[0], hsv[1], it) }
+}
+
+@Composable
+private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (String, String) -> Unit, onExclude: () -> Unit) {
     val sleepAt by pc.sleepAt.collectAsState()
     var sleepSel by remember { mutableIntStateOf(0) }
+    val sctx = LocalContext.current
+    val sscope = rememberCoroutineScope()
+    val imgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sscope.launch {
+            val ok = withContext(Dispatchers.IO) { BgImage.import(sctx, uri) }
+            android.widget.Toast.makeText(sctx, if (ok) "背景画像を設定しました" else "画像を読み込めませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val titles = mapOf(
+        "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面",
+        "playerbg" to "再生画面の背景", "sleep" to "スリープタイマー", "library" to "ライブラリ",
+    )
     Column(Modifier.fillMaxSize()) {
-        Header("設定")
+        Header(if (section == null) "設定" else titles[section] ?: "設定")
         Column(
             Modifier
                 .fillMaxSize()
@@ -2499,13 +2556,54 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
                 .padding(bottom = 130.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SectionTitle("ライブラリ")
+            when (section) {
+                null -> {
+                    CategoryRow("テーマカラー", "メインカラーを選ぶとグラデーションを自動で作ります") { onOpen("theme", "テーマカラー") }
+                    CategoryRow("背景画像", "好きな画像を背景に。ぼかし・明るさなど", ) { onOpen("bgimage", "背景画像") }
+                    CategoryRow("ガラスの質感", "ボタンの透明度・屈折・反射・色") { onOpen("glass", "ガラスの質感") }
+                    CategoryRow("再生画面", "ジャケットの大きさ・位置・操作の細かい設定") { onOpen("player", "再生画面") }
+                    CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
+                    CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
+                    CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
+                }
+                "theme" -> {
+                    Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Theme.brush()).border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(16.dp)))
+                    ColorPickerBlock("メインカラー", UiSettings.themeColor, "初期") { UiSettings.themeColor = it; UiSettings.save() }
+                    ColorPickerBlock("2色目 (下側のグラデーション。なければ自動)", UiSettings.themeColor2, "自動") { UiSettings.themeColor2 = it; UiSettings.save() }
+                    Text("ボタンの本体やメニューの色もメインカラーに合わせて変わります。", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+                "bgimage" -> {
+                    SettingSwitch("背景画像を使う", UiSettings.bgImageOn) {
+                        if (it && !BgImage.exists(sctx)) imgPicker.launch(arrayOf("image/*"))
+                        else { UiSettings.bgImageOn = it; UiSettings.save() }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "画像を選ぶ", color = Color.White, fontSize = 15.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x44FFFFFF))
+                                .clickable { imgPicker.launch(arrayOf("image/*")) }.padding(horizontal = 18.dp, vertical = 10.dp),
+                        )
+                        if (BgImage.exists(sctx)) Text(
+                            "画像を削除", color = Color(0xFFFFB0A8), fontSize = 15.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF))
+                                .clickable { BgImage.clear(sctx) }.padding(horizontal = 18.dp, vertical = 10.dp),
+                        )
+                    }
+                    SettingSlider("ぼかし", UiSettings.bgImgBlur, 0f..40f, "${UiSettings.bgImgBlur.roundToInt()}") { UiSettings.bgImgBlur = it; UiSettings.save() }
+                    SettingSlider("明るさ", UiSettings.bgImgBright, 0.2f..1.6f, "${(UiSettings.bgImgBright * 100).roundToInt()}%") { UiSettings.bgImgBright = it; UiSettings.save() }
+                    SettingSlider("鮮やかさ", UiSettings.bgImgSat, 0f..2f, "${(UiSettings.bgImgSat * 100).roundToInt()}%") { UiSettings.bgImgSat = it; UiSettings.save() }
+                    SettingSlider("テーマ色のかぶせ", UiSettings.bgImgTint, 0f..0.8f, "${(UiSettings.bgImgTint * 100).roundToInt()}%") { UiSettings.bgImgTint = it; UiSettings.save() }
+                    SettingSwitch("再生画面でもこの画像を使う (オフならジャケット色の動く背景)", UiSettings.bgImgPlayer) { UiSettings.bgImgPlayer = it; UiSettings.save() }
+                }
+                "library" -> {
             Text(
                 "ライブラリから外すフォルダ・曲を選ぶ >",
                 color = Color.White, fontSize = 15.sp,
                 modifier = Modifier.fillMaxWidth().clickable { onExclude() }.padding(vertical = 12.dp),
             )
             SettingSwitch("スクロールバーを触ったとき、見出し文字 (A〜Z・あ〜ん) を出す", UiSettings.indexBubble) { UiSettings.indexBubble = it; UiSettings.save() }
+                }
+                "glass" -> {
             SectionTitle("ガラスの質感")
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlossButton(Modifier.weight(1f), onClick = {}) { TransportIcon(Transport.Prev) }
@@ -2540,6 +2638,8 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
             ) { UiSettings.glow = it; UiSettings.save() }
             TextButton(onClick = { UiSettings.resetGlass() }) { Text("ガラスの設定を初期値に戻す", color = Lime) }
 
+                }
+                "player" -> {
             SectionTitle("再生画面")
             SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
             SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }
@@ -2564,6 +2664,8 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
 
+                }
+                "playerbg" -> {
             SectionTitle("再生画面の背景")
             SettingSwitch("ジャケットの色がゆっくり動く背景", UiSettings.bgAnim) { UiSettings.bgAnim = it; UiSettings.save() }
             SettingSlider("動きの速さ", UiSettings.bgSpeed, 0.2f..3f, String.format(Locale.US, "x%.1f", UiSettings.bgSpeed)) {
@@ -2573,6 +2675,8 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
                 UiSettings.bgBright = it; UiSettings.save()
             }
 
+                }
+                "sleep" -> {
             SectionTitle("スリープタイマー")
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, min) in listOf("オフ" to 0, "15分" to 15, "30分" to 30, "60分" to 60, "90分" to 90)) {
@@ -2592,6 +2696,8 @@ private fun SettingsScreen(pc: PlayerController, onExclude: () -> Unit) {
             if (sleepAt > 0L) {
                 val fmtT = java.text.SimpleDateFormat("HH:mm", Locale.JAPAN).format(java.util.Date(sleepAt))
                 Text("$fmtT に再生を止めます", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+            }
+                }
             }
         }
     }
@@ -2834,7 +2940,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                         this.close()
                     }
                     drawPath(path, Color(0xF014101C))
-                    drawPath(path, Color(0xB3F2C8FF), style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
+                    drawPath(path, Theme.rim().copy(alpha = 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke))
                 }
                 .padding(vertical = 11.dp)
                 .pointerInput(Unit) { detectTapGestures { } }

@@ -42,6 +42,18 @@ object UiSettings {
     var bgBright by mutableFloatStateOf(1f)
     var indexBubble by mutableStateOf(true)
 
+    // テーマカラー (0 = 初期の紫ピンク)
+    var themeColor by mutableIntStateOf(0)
+    var themeColor2 by mutableIntStateOf(0)
+    // 背景画像
+    var bgImageOn by mutableStateOf(false)
+    var bgImageVer by mutableIntStateOf(0)
+    var bgImgBlur by mutableFloatStateOf(8f)
+    var bgImgBright by mutableFloatStateOf(0.8f)
+    var bgImgSat by mutableFloatStateOf(1f)
+    var bgImgTint by mutableFloatStateOf(0.15f)
+    var bgImgPlayer by mutableStateOf(true)
+
     val tintColor get() = Color(tint)
     val glowColor get() = Color(glow)
 
@@ -69,6 +81,15 @@ object UiSettings {
         bgSpeed = p.getFloat("bgSpeed", bgSpeed)
         bgBright = p.getFloat("bgBright", bgBright)
         indexBubble = p.getBoolean("indexBubble", indexBubble)
+        themeColor = p.getInt("themeColor", themeColor)
+        themeColor2 = p.getInt("themeColor2", themeColor2)
+        bgImageOn = p.getBoolean("bgImageOn", bgImageOn)
+        bgImageVer = p.getInt("bgImageVer", bgImageVer)
+        bgImgBlur = p.getFloat("bgImgBlur", bgImgBlur)
+        bgImgBright = p.getFloat("bgImgBright", bgImgBright)
+        bgImgSat = p.getFloat("bgImgSat", bgImgSat)
+        bgImgTint = p.getFloat("bgImgTint", bgImgTint)
+        bgImgPlayer = p.getBoolean("bgImgPlayer", bgImgPlayer)
     }
 
     fun save() {
@@ -78,6 +99,10 @@ object UiSettings {
             ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
             ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)?.putFloat("frontSize", frontSize)?.putFloat("controlsY", controlsY)?.putFloat("thumbDx", thumbDx)?.putFloat("thumbDy", thumbDy)
             ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)?.putBoolean("indexBubble", indexBubble)
+            ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
+            ?.putBoolean("bgImageOn", bgImageOn)?.putInt("bgImageVer", bgImageVer)
+            ?.putFloat("bgImgBlur", bgImgBlur)?.putFloat("bgImgBright", bgImgBright)
+            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
             ?.apply()
     }
 
