@@ -86,6 +86,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -656,9 +657,25 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val glowAmt = glowOn * (1f - p)
             // 色を先に計算しておくため、オンのあいだは常に組み込む (描くのは光が出ているときだけ)
             // 水面は最小化したジャケットの足元に固定。ジャケットが水面に近づくほど、水面の光と映り込みが出てくる
-            val waterY = thumbY + thumbW
+            // ジャケットは水面から少し浮いている。水面との間に隙間があるので、映り込みは鏡写しで離れて見える
+            val hoverPx = thumbW * 0.16f
+            val waterY = thumbY + thumbW + hoverPx
             val gapPx = (waterY - (top + w)).coerceAtLeast(0f)
-            val waterNear = (1f - gapPx / (thumbW * 3f)).coerceIn(0f, 1f)
+            val waterNear = (1f - (gapPx - hoverPx).coerceAtLeast(0f) / (thumbW * 3f)).coerceIn(0f, 1f)
+            // 最小化したジャケットを横にスワイプ: 回転して裏から次/前の曲が出てくる
+            val spinAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+            var spinPending by remember { mutableIntStateOf(0) }
+            LaunchedEffect(state.curV) {
+                if (spinPending != 0) { spinAnim.snapTo(0f); spinPending = 0 }
+            }
+            LaunchedEffect(spinPending) {
+                if (spinPending != 0) { delay(1500); if (spinPending != 0) { spinAnim.snapTo(0f); spinPending = 0 } }
+            }
+            val spinDir = if (spinAnim.value < 0f) 1 else if (spinAnim.value > 0f) -1 else 0
+            val spinSongObj = if (spinDir == 0) null else {
+                val vv = state.curV + spinDir
+                entries.firstOrNull { it.v == vv }?.let { library?.byId?.get(it.id) }
+            }
             if (UiSettings.glowLeak) {
                 CoverGlow(
                     current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
@@ -700,6 +717,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
                         attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
+                        spinY = if (isCur) spinAnim.value else 0f,
+                        spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
@@ -715,6 +734,34 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             .then(
                                 if (ap < 0.5f && screen != Screen.Player) Modifier.clickable { push(Screen.Player) }
                                 else Modifier
+                            )
+                            .then(
+                                if (isCur && screen != Screen.Player && p < 0.05f) Modifier.pointerInput(state.curV, state.hasNext, state.hasPrevious) {
+                                    val range = thumbW * 1.1f
+                                    val hasN = state.hasNext
+                                    val hasP = state.hasPrevious
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = {
+                                            rootScope.launch {
+                                                val a = spinAnim.value
+                                                if (kotlin.math.abs(a) > 60f) {
+                                                    val tgt = if (a < 0f) -180f else 180f
+                                                    spinAnim.animateTo(tgt, tween(240, easing = FastOutSlowInEasing))
+                                                    val k = if (tgt < 0f) 1 else -1
+                                                    spinPending = k
+                                                    pc.skipBy(k)
+                                                } else spinAnim.animateTo(0f, tween(200))
+                                            }
+                                        },
+                                        onDragCancel = { rootScope.launch { spinAnim.animateTo(0f, tween(200)) } },
+                                    ) { _, dx ->
+                                        if (spinPending == 0) rootScope.launch {
+                                            val lo = if (hasN) -180f else 0f
+                                            val hi = if (hasP) 180f else 0f
+                                            spinAnim.snapTo((spinAnim.value + dx / range * 180f).coerceIn(lo, hi))
+                                        }
+                                    }
+                                } else Modifier
                             ),
                     )
                 }
@@ -1318,11 +1365,18 @@ private fun ArtWithReflection(
     attachedAlpha: Float = 1f,
     waterGap: Dp = 0.dp,
     waterAlpha: Float = 0f,
+    spinY: Float = 0f,
+    spinSong: Song? = null,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
 ) {
-    val bmp = rememberArt(song, px)
+    val bmp0 = rememberArt(song, px)
+    val spinBmp = rememberArt(spinSong, px)
+    // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
+    val showBack = kotlin.math.abs(spinY) > 90f && spinSong != null
+    val bmp = if (showBack) spinBmp else bmp0
+    val artSong = if (showBack) spinSong else song
     Column(
         modifier.graphicsLayer {
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.5f)
@@ -1331,8 +1385,10 @@ private fun ArtWithReflection(
             cameraDistance = 14f * density
         }
     ) {
-        if (flip <= 0.001f || back == null) {
-            Art(song, px, Modifier.size(side))
+      Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = 14f * density }) {
+       Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
+        if (flip <= 0.001f || back == null || showBack) {
+            Art(artSong, px, Modifier.size(side))
         } else {
             // クルっと回って裏面 (ファイル情報) を見せる
             Box(
@@ -1354,14 +1410,16 @@ private fun ArtWithReflection(
             ReflectionLayer(bmp, side, side * reflection, attachedAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier)
             if (waterAlpha > 0.01f) {
                 // 水面を境に鏡写しになる位置 (ジャケットの下端から、水面までの距離の2倍下)
-                ReflectionLayer(bmp, side, side * reflection, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap))
+                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f)
             }
         }
+       }
+      }
     }
 }
 
 @Composable
-private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier) {
+private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier, strength: Float = 0.5f) {
     if (alpha <= 0.005f) return
     Canvas(
         modifier
@@ -1381,7 +1439,7 @@ private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, mo
             drawRect(Color(0x22FFFFFF))
         }
         drawRect(
-            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.Transparent)),
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = if (strength > 0.5f) 0.78f else 0.5f), Color.Transparent)),
             blendMode = BlendMode.DstIn,
         )
     }
@@ -2925,9 +2983,27 @@ private fun CoverGlow(
         // 水面は固定。光源 (ジャケット) が近づくほど、水面の光が強くなる
         if (UiSettings.glowFloor && floorAmount > 0.01f) {
             val fa = floorAmount
-            val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY + floorSize * 0.08f)
+            val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY)
             val rx = floorSize * 2.1f * s
-            withTransform({ scale(1f, 0.24f, pivot = ctr) }) {
+            // 水面のつや: 水面の高さから下へ、ほんのり明るい面 (地面と水面を分ける)
+            val sc = Offset(floorX, floorY + floorSize * 0.45f)
+            withTransform({ scale(1f, 0.28f, pivot = sc) }) {
+                val sr = floorSize * 3.0f * s
+                drawCircle(
+                    Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f * fa), Color.White.copy(alpha = 0.03f * fa), Color.Transparent), center = sc, radius = sr),
+                    radius = sr, center = sc,
+                )
+            }
+            // 水平線: 水面の高さに、中央が明るく両端に消えていく細い光の線
+            val lw = floorSize * 3.4f * s
+            drawRect(
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, cs[0].copy(alpha = 0.55f * fa), Color.White.copy(alpha = 0.75f * fa), cs[1].copy(alpha = 0.55f * fa), Color.Transparent),
+                    startX = floorX - lw, endX = floorX + lw,
+                ),
+                topLeft = Offset(floorX - lw, floorY - floorSize * 0.012f), size = Size(lw * 2f, floorSize * 0.024f),
+            )
+            withTransform({ scale(1f, 0.16f, pivot = ctr) }) {
                 for (k in 0 until 2) {
                     val col = cs[k]
                     val al = (0.50f * fa * (0.88f + 0.12f * kotlin.math.sin(ph * 1.4f + k * 2f))).coerceIn(0f, 0.85f)
