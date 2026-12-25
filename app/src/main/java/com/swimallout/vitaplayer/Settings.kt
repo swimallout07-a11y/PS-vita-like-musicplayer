@@ -57,6 +57,7 @@ object UiSettings {
     var glowLeak by mutableStateOf(true)          // 最小化ジャケットから色が漏れる
     var glowLeakStrength by mutableFloatStateOf(1f)
     var glowSpread by mutableFloatStateOf(1f)
+    var perspective by mutableFloatStateOf(1f)    // 遠近感の強さ
     var glowSpeed by mutableFloatStateOf(1f)
     var glowFloor by mutableStateOf(true)
 
@@ -100,6 +101,7 @@ object UiSettings {
         glowLeak = p.getBoolean("glowLeak", glowLeak)
         glowLeakStrength = p.getFloat("glowLeakStrength", glowLeakStrength)
         glowSpread = p.getFloat("glowSpread", glowSpread)
+        perspective = p.getFloat("perspective", perspective)
         glowSpeed = p.getFloat("glowSpeed", glowSpeed)
         glowFloor = p.getBoolean("glowFloor", glowFloor)
     }
@@ -114,7 +116,7 @@ object UiSettings {
             ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
             ?.putBoolean("bgImageOn", bgImageOn)?.putInt("bgImageVer", bgImageVer)
             ?.putFloat("bgImgBlur", bgImgBlur)?.putFloat("bgImgBright", bgImgBright)
-            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
+            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("perspective", perspective)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
             ?.apply()
     }
 

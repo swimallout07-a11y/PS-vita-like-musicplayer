@@ -717,6 +717,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
                         attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
+                        // 奥のジャケットほど暗く沈ませて、奥行きを出す
+                        dim = (near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread,
                         spinY = if (isCur) spinAnim.value else 0f,
                         spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
@@ -1367,11 +1369,14 @@ private fun ArtWithReflection(
     waterAlpha: Float = 0f,
     spinY: Float = 0f,
     spinSong: Song? = null,
+    dim: Float = 0f,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
 ) {
     val bmp0 = rememberArt(song, px)
+    // 小さいほど遠近感が強い。設定で調整できる
+    val camDist = 14f / (0.5f + UiSettings.perspective * 1.5f)
     val spinBmp = rememberArt(spinSong, px)
     // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
     val showBack = kotlin.math.abs(spinY) > 90f && spinSong != null
@@ -1382,13 +1387,30 @@ private fun ArtWithReflection(
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.5f)
             rotationY = tilt
             rotationZ = rotZ
-            cameraDistance = 14f * density
+            cameraDistance = camDist * density
         }
     ) {
-      Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = 14f * density }) {
+      Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = camDist * density }) {
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
         if (flip <= 0.001f || back == null || showBack) {
-            Art(artSong, px, Modifier.size(side))
+            // 傾いた面は、奥側を暗く・手前側を明るくして、板に厚みと奥行きがあるように見せる
+            var ang = tilt + spinY
+            if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
+            Art(
+                artSong, px,
+                Modifier.size(side).drawWithContent {
+                    drawContent()
+                    val k = (kotlin.math.abs(ang) / 60f).coerceIn(0f, 1f)
+                    if (k > 0.01f) {
+                        val farRight = ang > 0f
+                        val dark = Color.Black.copy(alpha = 0.55f * k)
+                        val lite = Color.White.copy(alpha = 0.16f * k)
+                        drawRect(Brush.horizontalGradient(if (farRight) listOf(lite, Color.Transparent, dark) else listOf(dark, Color.Transparent, lite)))
+                    }
+                    if (dim > 0.01f) drawRect(Color.Black.copy(alpha = dim))
+                    drawRect(Color.White.copy(alpha = 0.16f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                },
+            )
         } else {
             // クルっと回って裏面 (ファイル情報) を見せる
             Box(
@@ -2778,6 +2800,9 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             SettingSlider("最小化したジャケットの位置 上下 (プラスで下へ)", UiSettings.thumbDy, -400f..60f, "${UiSettings.thumbDy.roundToInt()}dp") {
                 UiSettings.thumbDy = it; UiSettings.save()
             }
+            SettingSlider("遠近感の強さ (大きいほど奥行きが強い)", UiSettings.perspective, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.perspective)) {
+                UiSettings.perspective = it; UiSettings.save()
+            }
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
@@ -2994,15 +3019,6 @@ private fun CoverGlow(
                     radius = sr, center = sc,
                 )
             }
-            // 水平線: 水面の高さに、中央が明るく両端に消えていく細い光の線
-            val lw = floorSize * 3.4f * s
-            drawRect(
-                Brush.horizontalGradient(
-                    listOf(Color.Transparent, cs[0].copy(alpha = 0.55f * fa), Color.White.copy(alpha = 0.75f * fa), cs[1].copy(alpha = 0.55f * fa), Color.Transparent),
-                    startX = floorX - lw, endX = floorX + lw,
-                ),
-                topLeft = Offset(floorX - lw, floorY - floorSize * 0.012f), size = Size(lw * 2f, floorSize * 0.024f),
-            )
             withTransform({ scale(1f, 0.16f, pivot = ctr) }) {
                 for (k in 0 until 2) {
                     val col = cs[k]
