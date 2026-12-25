@@ -673,9 +673,35 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 if (spinPending != 0) { delay(1500); if (spinPending != 0) { spinAnim.snapTo(0f); spinPending = 0 } }
             }
             // 曲が切り替わった後は、回転の名残が新しいジャケットに掛からないようにする
-            val spinNow = if (state.curV == spinOrigin) spinAnim.value else 0f
-            val spinDir = if (spinNow < 0f) 1 else if (spinNow > 0f) -1 else 0
-            val spinSongObj = if (spinDir == 0) null else {
+            // イヤホンのボタンや曲の終わりなど、外から曲が替わったときも回転で切り替える。
+            // 古いジャケットが裏面 (180°) から始まり、回って新しいジャケットが出てくる
+            val seenV = remember { intArrayOf(state.curV) }
+            val lastSong = remember { arrayOfNulls<Song>(1) }
+            var extProg by remember { mutableFloatStateOf(1f) }
+            var extToken by remember { mutableIntStateOf(0) }
+            var extS0 by remember { mutableFloatStateOf(0f) }
+            var extOld by remember { mutableStateOf<Song?>(null) }
+            if (seenV[0] != state.curV) {
+                val dv = state.curV - seenV[0]
+                if (screen != Screen.Player && spinPending == 0 && lastSong[0] != null && abs(dv) <= 3) {
+                    extS0 = if (dv > 0) 180f else -180f
+                    extOld = lastSong[0]
+                    extProg = 0f
+                    extToken++
+                }
+                seenV[0] = state.curV
+            }
+            lastSong[0] = current
+            LaunchedEffect(extToken) {
+                if (extToken > 0) {
+                    animate(0f, 1f, animationSpec = tween(520, easing = FastOutSlowInEasing)) { pv, _ -> extProg = pv }
+                }
+            }
+            val extActive = extProg < 1f
+            val gestureSpin = if (state.curV == spinOrigin) spinAnim.value else 0f
+            val spinNow = if (extActive) extS0 * (1f - extProg) else gestureSpin
+            val spinDir = if (gestureSpin < 0f) 1 else if (gestureSpin > 0f) -1 else 0
+            val spinSongObj = if (extActive) extOld else if (spinDir == 0) null else {
                 val vv = state.curV + spinDir
                 entries.firstOrNull { it.v == vv }?.let { library?.byId?.get(it.id) }
             }
@@ -709,7 +735,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     val sc = if (portrait) lerp(1f, 0.78f, near) else lerp(1f, 0.86f, near)
                     val sidePx = w * sc
                     val far = (ap - 1f).coerceAtLeast(0f)
-                    val dx = if (portrait) sgn * (near * 0.55f + far * 0.085f) * w * spread else 0f
+                    // 入れ替わりで前後が逆転する付近 (中間) では、すでに左右に離れていて重なりが小さくなるようにする
+                    val nearE = kotlin.math.sin(near * (Math.PI.toFloat() / 2f))
+                    val dx = if (portrait) sgn * (nearE * 0.55f + far * 0.085f) * w * spread else 0f
                     val dy = if (portrait) 0f else sgn * (near * 0.34f + far * 0.10f) * w * spread
                     // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
@@ -743,7 +771,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     (top + dy + (w - sidePx) / 2f).roundToInt(),
                                 )
                             }
-                            .graphicsLayer { this.alpha = alpha }
+                            .graphicsLayer {
+                                this.alpha = alpha
+                                // 別バッファを使うと、傾いて大きく映った角が切り取られるため
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
                             .then(
                                 // タップで再生画面、長押しで再生/一時停止
                                 if (ap < 0.5f && screen != Screen.Player) Modifier.pointerInput(Unit) {
