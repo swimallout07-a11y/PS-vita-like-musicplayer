@@ -785,7 +785,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             )
         }
       }
-        dialogContent?.let { d -> d { dialogContent = null } }
+        // メニューの中から別のメニューを開いたとき、前の状態 (閉じかけ) を引き継がないよう、毎回作り直す
+        dialogContent?.let { d -> key(d) { d { dialogContent = null } } }
         saving?.let { sv ->
             AlertDialog(onDismissRequest = {}, title = { Text("タグを保存中") }, text = { Text("$sv  (閉じずにお待ちください)") }, confirmButton = {})
         }
