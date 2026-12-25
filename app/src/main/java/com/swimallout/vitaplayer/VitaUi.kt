@@ -493,7 +493,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
       Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
         Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(Theme.brush())) {
           BackgroundImage()
-          Decor()
           // 再生画面だけ: ジャケットの色がゆっくり動く背景 (Apple Music 風)
           ArtBackground(current, visible = screen == Screen.Player && !exiting && !(UiSettings.bgImageOn && UiSettings.bgImgPlayer))
         }
@@ -655,9 +654,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 if (UiSettings.glowLeak && state.isPlaying) 1f else 0f, tween(900), label = "glowOn",
             )
             val glowAmt = glowOn * (1f - p)
-            if (glowAmt > 0.01f) {
-                CoverGlow(current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength)
-            }
+            // 色を先に計算しておくため、オンのあいだは常に組み込む (描くのは光が出ているときだけ)
+            if (UiSettings.glowLeak) CoverGlow(current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength)
 
             val lib2 = library
             val shown = entries.mapNotNull { e ->
@@ -2563,7 +2561,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
     }
     val titles = mapOf(
         "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面",
-        "playerbg" to "再生画面の背景", "sleep" to "スリープタイマー", "library" to "ライブラリ",
+        "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "sleep" to "スリープタイマー", "library" to "ライブラリ",
     )
     Column(Modifier.fillMaxSize()) {
         Header(if (section == null) "設定" else titles[section] ?: "設定")
@@ -2581,6 +2579,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("背景画像", "好きな画像を背景に。ぼかし・明るさなど", ) { onOpen("bgimage", "背景画像") }
                     CategoryRow("ガラスの質感", "ボタンの透明度・屈折・反射・色") { onOpen("glass", "ガラスの質感") }
                     CategoryRow("再生画面", "ジャケットの大きさ・位置・操作の細かい設定") { onOpen("player", "再生画面") }
+                    CategoryRow("ジャケットの光", "最小化したジャケットから漏れる光 (水面・さざ波など)") { onOpen("lamp", "ジャケットの光") }
                     CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
@@ -2674,10 +2673,6 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 "player" -> {
             SectionTitle("再生画面")
             SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
-            SettingSwitch("再生中、最小化したジャケットの色を周りに漏らす", UiSettings.glowLeak) { UiSettings.glowLeak = it; UiSettings.save() }
-            SettingSlider("漏れる色の強さ・広さ", UiSettings.glowLeakStrength, 0.3f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
-                UiSettings.glowLeakStrength = it; UiSettings.save()
-            }
             SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }
             SettingSwitch("前後のジャケットを表示", UiSettings.sides) { UiSettings.sides = it; UiSettings.save() }
             SettingSwitch("「前へ」で3秒以降は曲の頭に戻る", UiSettings.restartOnPrev) { UiSettings.restartOnPrev = it; UiSettings.save() }
@@ -2700,6 +2695,20 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
 
+                }
+                "lamp" -> {
+                    SettingSwitch("再生中、最小化したジャケットから光を漏らす", UiSettings.glowLeak) { UiSettings.glowLeak = it; UiSettings.save() }
+                    SettingSlider("光の強さ", UiSettings.glowLeakStrength, 0.2f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
+                        UiSettings.glowLeakStrength = it; UiSettings.save()
+                    }
+                    SettingSlider("光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
+                        UiSettings.glowSpread = it; UiSettings.save()
+                    }
+                    SettingSlider("揺れの速さ", UiSettings.glowSpeed, 0.2f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpeed)}") {
+                        UiSettings.glowSpeed = it; UiSettings.save()
+                    }
+                    SettingSwitch("水面の光だまりと映り込み (ウユニ塩湖風)", UiSettings.glowFloor) { UiSettings.glowFloor = it; UiSettings.save() }
+                    SettingSwitch("さざ波", UiSettings.glowRipple) { UiSettings.glowRipple = it; UiSettings.save() }
                 }
                 "playerbg" -> {
             SectionTitle("再生画面の背景")
@@ -2835,34 +2844,99 @@ private fun artPalette(b: Bitmap): List<Color> {
 
 private fun Color.scaled(k: Float) = Color((red * k).coerceIn(0f, 1f), (green * k).coerceIn(0f, 1f), (blue * k).coerceIn(0f, 1f), alpha)
 
-/** ジャケットの代表色が、ゆっくり形を変えながらジャケットの周りに広がる。 */
+/** 曲ごとの代表色の記憶。先に計算しておけば、最小化の瞬間に別の色が出ない。 */
+private object PaletteCache {
+    private val map = HashMap<Long, List<Color>>()
+    @Synchronized fun get(id: Long?): List<Color>? = if (id == null) null else map[id]
+    @Synchronized fun put(id: Long, c: List<Color>) { map[id] = c }
+}
+
+/**
+ * ウユニ塩湖の上に、ジャケットでできたランプが立っているような光。
+ * ジャケットの周りのやわらかい光、水面に広がる光だまり、ゆっくり広がるさざ波、足元に伸びる光の映り込み。
+ */
 @Composable
 private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Float) {
     val ctx = LocalContext.current
-    val colors by produceState(DefaultPalette, song?.albumId) {
+    val pal by produceState(PaletteCache.get(song?.albumId), song?.albumId) {
         val sg = song ?: return@produceState
+        PaletteCache.get(sg.albumId)?.let { value = it; return@produceState }
         val bmp = ArtLoader.load(ctx, sg, 480) ?: return@produceState
-        value = withContext(Dispatchers.Default) { artPalette(bmp) }
+        val c = withContext(Dispatchers.Default) { artPalette(bmp) }
+        PaletteCache.put(sg.albumId, c)
+        value = c
     }
-    val c0 by animateColorAsState(colors[1], tween(1200), label = "g0")
-    val c1 by animateColorAsState(colors[2], tween(1200), label = "g1")
-    val c2 by animateColorAsState(colors[3], tween(1200), label = "g2")
-    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "glow")
-    val ph by inf.animateFloat(
-        0f, (2 * Math.PI).toFloat(),
-        androidx.compose.animation.core.infiniteRepeatable(tween(11000, easing = androidx.compose.animation.core.LinearEasing)),
-        label = "ph",
-    )
+    var lastPal by remember { mutableStateOf<List<Color>?>(null) }
+    pal?.let { lastPal = it }
+    val colors = pal ?: lastPal
+    val fb = Color.Transparent
+    val c0 by animateColorAsState(colors?.get(1) ?: fb, tween(1200), label = "g0")
+    val c1 by animateColorAsState(colors?.get(2) ?: fb, tween(1200), label = "g1")
+    val c2 by animateColorAsState(colors?.get(3) ?: fb, tween(1200), label = "g2")
+    val active = amount > 0.01f && colors != null
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { n ->
+                if (last != 0L) time += (n - last) / 1e9f * UiSettings.glowSpeed
+                last = n
+            }
+        }
+    }
     Canvas(Modifier.fillMaxSize().zIndex(1f)) {
+        if (!active) return@Canvas
+        val t = time
+        val ph = t * (2f * Math.PI.toFloat() / 11f)
+        val s = UiSettings.glowSpread
         val cs = listOf(c0, c1, c2)
+        val floorY = cy + size / 2f
+        // 水面に広がる光だまり (横長のだ円)
+        if (UiSettings.glowFloor) {
+            val ctr = Offset(cx + kotlin.math.sin(ph) * size * 0.06f, floorY + size * 0.08f)
+            val rx = size * 2.1f * s
+            withTransform({ scale(1f, 0.24f, pivot = ctr) }) {
+                for (k in 0 until 2) {
+                    val col = cs[k]
+                    val al = (0.50f * amount * (0.88f + 0.12f * kotlin.math.sin(ph * 1.4f + k * 2f))).coerceIn(0f, 0.85f)
+                    drawCircle(
+                        Brush.radialGradient(listOf(col.copy(alpha = al), col.copy(alpha = al * 0.3f), Color.Transparent), center = ctr, radius = rx * (1f - k * 0.35f)),
+                        radius = rx * (1f - k * 0.35f), center = ctr,
+                    )
+                }
+                // さざ波: 中心からゆっくり外へ広がって消える輪
+                if (UiSettings.glowRipple) {
+                    for (k in 0 until 3) {
+                        val u = ((t / 7f) + k / 3f) % 1f
+                        val r = rx * (0.12f + 0.88f * u)
+                        val al = (1f - u) * (1f - u) * 0.42f * amount
+                        drawCircle(
+                            Color.White.copy(alpha = al.coerceIn(0f, 0.6f)),
+                            radius = r, center = ctr,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = size * 0.035f),
+                        )
+                    }
+                }
+            }
+            // 水面に映るランプの光の柱 (縦に細く伸び、水のゆらぎで少し揺れる)
+            val col = cs[0]
+            val sway = kotlin.math.sin(ph * 2f) * size * 0.03f
+            val rc = Offset(cx + sway, floorY + size * 0.55f * s)
+            withTransform({ scale(0.30f, 1.0f, pivot = rc) }) {
+                val rr = size * 0.95f * s
+                drawCircle(
+                    Brush.radialGradient(listOf(col.copy(alpha = 0.45f * amount), col.copy(alpha = 0.12f * amount), Color.Transparent), center = rc, radius = rr),
+                    radius = rr, center = rc,
+                )
+            }
+        }
+        // ランプの周りのやわらかい光
         for (k in 0 until 3) {
             val a = ph + k * 2.1f
-            val center = Offset(
-                cx + kotlin.math.cos(a) * size * 0.22f,
-                cy + kotlin.math.sin(a * 0.8f) * size * 0.22f,
-            )
-            val r = size * (1.35f + 0.12f * kotlin.math.sin(ph * 1.3f + k * 1.7f))
-            val al = (0.55f * amount * (0.85f + 0.15f * kotlin.math.sin(ph * 1.7f + k))).coerceIn(0f, 0.9f)
+            val center = Offset(cx + kotlin.math.cos(a) * size * 0.14f, cy + kotlin.math.sin(a * 0.8f) * size * 0.14f)
+            val r = size * (1.15f + 0.10f * kotlin.math.sin(ph * 1.3f + k * 1.7f)) * s
+            val al = (0.50f * amount * (0.86f + 0.14f * kotlin.math.sin(ph * 1.7f + k))).coerceIn(0f, 0.9f)
             drawCircle(
                 Brush.radialGradient(listOf(cs[k].copy(alpha = al), cs[k].copy(alpha = al * 0.35f), Color.Transparent), center = center, radius = r),
                 radius = r, center = center,
@@ -2875,10 +2949,13 @@ private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Fl
 private fun ArtBackground(song: Song?, visible: Boolean) {
     val ctx = LocalContext.current
     val a by animateFloatAsState(if (visible) 1f else 0f, tween(700), label = "artBgA")
-    val colors by produceState(DefaultPalette, song?.albumId) {
+    val colors by produceState(PaletteCache.get(song?.albumId) ?: DefaultPalette, song?.albumId) {
         val sg = song ?: return@produceState
+        PaletteCache.get(sg.albumId)?.let { value = it; return@produceState }
         val bmp = ArtLoader.load(ctx, sg, 480) ?: return@produceState
-        value = withContext(Dispatchers.Default) { artPalette(bmp) }
+        val c = withContext(Dispatchers.Default) { artPalette(bmp) }
+        PaletteCache.put(sg.albumId, c)
+        value = c
     }
     // 曲が変わると、色が約1.2秒かけて溶け合うように変わる
     val k = UiSettings.bgBright
