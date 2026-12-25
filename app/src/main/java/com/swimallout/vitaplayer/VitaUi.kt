@@ -249,6 +249,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     LaunchedEffect(Unit) { if (!granted) launcher.launch(askPerms) }
     LaunchedEffect(resumeTick) { granted = hasPerm() }
 
+    val sysDark = androidx.compose.foundation.isSystemInDarkTheme()
+    SideEffect { Theme.systemDark = sysDark }
     var rawSongs by remember { mutableStateOf<List<Song>?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
     ExcludeStore.load(ctx)
@@ -622,6 +624,14 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         // 再生画面では前後の曲のジャケットが左右に並び (カバーフロー)、最小化すると再生中の裏にまとまる。
         val density = LocalDensity.current
         val navB = WindowInsets.navigationBars.getBottom(density)
+        val lightIcons = Theme.lightBg && screen != Screen.Player
+        SideEffect {
+            (ctx as? android.app.Activity)?.window?.let { w ->
+                val c = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+                c.isAppearanceLightStatusBars = lightIcons
+                c.isAppearanceLightNavigationBars = lightIcons
+            }
+        }
         if (current != null && granted && rootSize != IntSize.Zero) {
             val thumbW = with(density) { 72.dp.toPx() }
             val thumbH = thumbW * 1.3f
@@ -639,6 +649,15 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val w = lerp(thumbW, pr.width * UiSettings.frontSize, p)
             val cx = lerp(thumbX + thumbW / 2f, pr.center.x, p)
             val top = lerp(thumbY, pr.top - (UiSettings.frontSize - 1f) * pr.width * 0.4f, p)
+
+            // 再生中は、最小化したジャケットの色が周りに漏れてゆっくり揺れる。最小化へ向かう間もジャケットに付いてくる
+            val glowOn by animateFloatAsState(
+                if (UiSettings.glowLeak && state.isPlaying) 1f else 0f, tween(900), label = "glowOn",
+            )
+            val glowAmt = glowOn * (1f - p)
+            if (glowAmt > 0.01f) {
+                CoverGlow(current, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength)
+            }
 
             val lib2 = library
             val shown = entries.mapNotNull { e ->
@@ -965,7 +984,7 @@ private fun Decor() {
 @Composable
 private fun CenterText(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
+        Text(text, color = Theme.ink, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
     }
 }
 
@@ -976,17 +995,17 @@ private fun PermissionScreen(onGrant: () -> Unit, onSettings: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.perm_needed), color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.perm_needed), color = Theme.ink, fontSize = 18.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         Button(onClick = onGrant) { Text(stringResource(R.string.grant)) }
-        TextButton(onClick = onSettings) { Text(stringResource(R.string.open_settings), color = Color.White) }
+        TextButton(onClick = onSettings) { Text(stringResource(R.string.open_settings), color = Theme.ink) }
     }
 }
 
 @Composable
 private fun Header(title: String) {
     Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-        Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        Text(title, color = Theme.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -1381,7 +1400,7 @@ private fun VitaRow(
                     val a = maxOf(pressAlpha, if (highlighted) 1f else 0f)
                     if (a > 0.01f) {
                         drawRect(
-                            Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x26FFFFFF), Color(0x4DFFFFFF))),
+                            Brush.verticalGradient(listOf(Theme.wash(0.50f), Theme.wash(0.15f), Theme.wash(0.30f))),
                             alpha = a,
                         )
                     }
@@ -1393,13 +1412,13 @@ private fun VitaRow(
             Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = Theme.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle != null) {
-                    Text(subtitle, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, color = Theme.ink.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        HorizontalDivider(color = Color(0x26FFFFFF))
+        HorizontalDivider(color = Theme.wash(0.15f))
     }
 }
 
@@ -1929,8 +1948,8 @@ private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib
                                 .height(72.dp)
                                 .background(
                                     when {
-                                        isDrag -> androidx.compose.ui.graphics.SolidColor(Color(0x66FFFFFF))
-                                        isCur -> Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x26FFFFFF), Color(0x4DFFFFFF)))
+                                        isDrag -> androidx.compose.ui.graphics.SolidColor(Theme.wash(0.40f))
+                                        isCur -> Brush.verticalGradient(listOf(Theme.wash(0.50f), Theme.wash(0.15f), Theme.wash(0.30f)))
                                         else -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                                     }
                                 )
@@ -1941,14 +1960,14 @@ private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib
                             Art(sg, 160, Modifier.size(56.dp))
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(sg?.title ?: "", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text((sg?.artist ?: "") + " / " + (sg?.album ?: ""), color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(sg?.title ?: "", color = Theme.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text((sg?.artist ?: "") + " / " + (sg?.album ?: ""), color = Theme.ink.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (!isCur) {
                                 Box(
                                     Modifier.size(48.dp).clickable { pc.removeEntry(e.v) },
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(Icons.Filled.Close, "外す", tint = Color.White, modifier = Modifier.size(24.dp)) }
+                                ) { Icon(Icons.Filled.Close, "外す", tint = Theme.ink, modifier = Modifier.size(24.dp)) }
                                 Box(
                                     Modifier
                                         .size(width = 52.dp, height = 72.dp)
@@ -2002,12 +2021,12 @@ private fun QueueScreen(pc: PlayerController, state: PlayerController.State, lib
                                             }
                                         },
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(Icons.Filled.DragHandle, "並べ替え", tint = Color.White, modifier = Modifier.size(28.dp)) }
+                                ) { Icon(Icons.Filled.DragHandle, "並べ替え", tint = Theme.ink, modifier = Modifier.size(28.dp)) }
                             } else {
                                 Spacer(Modifier.width(100.dp))
                             }
                         }
-                        HorizontalDivider(color = Color(0x26FFFFFF))
+                        HorizontalDivider(color = Theme.wash(0.15f))
                     }
                 }
             }
@@ -2043,7 +2062,7 @@ private fun EqualizerScreen() {
                     }
                 },
             ) {
-                if (i == selected) Text("✓", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                if (i == selected) Text("✓", color = Theme.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -2231,7 +2250,7 @@ private fun ExcludeScreen(raw: List<Song>, onEdit: (List<Song>) -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 130.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("オフにしたフォルダの曲は、一覧に出なくなります (ファイルは消えません)", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+            Text("オフにしたフォルダの曲は、一覧に出なくなります (ファイルは消えません)", color = Theme.ink.copy(alpha = 0.75f), fontSize = 13.sp)
             SectionTitle("フォルダ")
             for ((f, list) in folders) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2245,13 +2264,13 @@ private fun ExcludeScreen(raw: List<Song>, onEdit: (List<Song>) -> Unit) {
             }
             SectionTitle("個別に外した曲")
             if (songs.isEmpty()) {
-                Text("なし (曲を長押し → ライブラリから外す)", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                Text("なし (曲を長押し → ライブラリから外す)", color = Theme.ink.copy(alpha = 0.7f), fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
             }
             for (s in songs) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(s.title, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(s.artist, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.title, color = Theme.ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.artist, color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text("戻す", color = Lime, fontSize = 15.sp, modifier = Modifier.clickable { ExcludeStore.setSongs(listOf(s.id), false) }.padding(10.dp))
                 }
@@ -2292,13 +2311,13 @@ private fun TagField(
     buttons: List<Pair<String, () -> Unit>> = emptyList(), onChange: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         androidx.compose.material3.TextField(
             value = value, onValueChange = onChange, singleLine = true,
             placeholder = { Text(placeholder) },
             shape = RoundedCornerShape(14.dp),
             colors = androidx.compose.material3.TextFieldDefaults.colors(
-                focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                focusedContainerColor = Theme.ink, unfocusedContainerColor = Theme.ink,
                 focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                 cursorColor = Color(0xFF5A22A8),
@@ -2309,8 +2328,8 @@ private fun TagField(
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 for ((t, f) in buttons) {
                     Text(
-                        t, color = Color.White, fontSize = 14.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x66FFFFFF)).clickable { f() }
+                        t, color = Theme.ink, fontSize = 14.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Theme.wash(0.40f)).clickable { f() }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -2349,10 +2368,10 @@ private fun TagEditScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalArrangement = Arrangement.Center) {
             Text(
                 if (changes.isEmpty()) "保存" else "保存 (${changes.size}項目)",
-                color = if (changes.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White,
+                color = if (changes.isEmpty()) Theme.ink.copy(alpha = 0.4f) else Theme.ink,
                 fontSize = 17.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (changes.isEmpty()) Color(0x22FFFFFF) else Color(0xAA7A44C8))
+                    .background(if (changes.isEmpty()) Theme.wash(0.13f) else Color(0xAA7A44C8))
                     .clickable(enabled = changes.isNotEmpty()) { onSave(changes) }
                     .padding(vertical = 12.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -2361,7 +2380,7 @@ private fun TagEditScreen(
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 130.dp),
         ) {
-            Text("保存すると音楽ファイルのタグを書き換えます (大事なファイルはバックアップを)", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            Text("保存すると音楽ファイルのタグを書き換えます (大事なファイルはバックアップを)", color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             if (single) TagField("タイトル", vals["title"].orEmpty(), ph) { vals["title"] = it }
             TagField(
                 "アーティスト", vals["artist"].orEmpty(), ph,
@@ -2433,22 +2452,22 @@ private fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
-    HorizontalDivider(color = Color(0x40FFFFFF))
+    Text(text, color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
+    HorizontalDivider(color = Theme.wash(0.25f))
 }
 
 @Composable
 private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth()) {
-            Text(label, color = Color.White, fontSize = 15.sp)
+            Text(label, color = Theme.ink, fontSize = 15.sp)
             Spacer(Modifier.weight(1f))
-            Text(text, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+            Text(text, color = Theme.ink.copy(alpha = 0.8f), fontSize = 14.sp)
         }
         Slider(
             value = value, onValueChange = onChange, valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = Lime, activeTrackColor = Lime, inactiveTrackColor = Color(0x44FFFFFF),
+                thumbColor = Lime, activeTrackColor = Lime, inactiveTrackColor = Theme.wash(0.27f),
             ),
         )
     }
@@ -2457,10 +2476,10 @@ private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPoin
 @Composable
 private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(label, color = Theme.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = Color.White),
+            colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = Theme.ink),
         )
     }
 }
@@ -2468,7 +2487,7 @@ private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -
 @Composable
 private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: Int, onPick: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(label, color = Color.White, fontSize = 15.sp)
+        Text(label, color = Theme.ink, fontSize = 15.sp)
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for ((_, c) in colors) {
@@ -2477,7 +2496,7 @@ private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: 
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(Color(c))
-                        .border(if (c == selected) 3.dp else 1.dp, if (c == selected) Color.White else Color(0x66FFFFFF), CircleShape)
+                        .border(if (c == selected) 3.dp else 1.dp, if (c == selected) Theme.ink else Theme.wash(0.40f), CircleShape)
                         .clickable { onPick(c) }
                 )
             }
@@ -2488,10 +2507,10 @@ private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: 
 @Composable
 private fun CategoryRow(title: String, sub: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp)) {
-        Text(title + "  >", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-        Text(sub, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+        Text(title + "  >", color = Theme.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Text(sub, color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = Color(0x30FFFFFF))
+        HorizontalDivider(color = Theme.wash(0.19f))
     }
 }
 
@@ -2508,19 +2527,19 @@ private fun ColorPickerBlock(title: String, color: Int, noneLabel: String, onCha
         FloatArray(3).also { android.graphics.Color.colorToHSV(if (color == 0) 0xFFA83DE0.toInt() else color, it) }
     }
     fun set(h: Float, s: Float, v: Float) = onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)))
-    Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+    Text(title, color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.clip(RoundedCornerShape(50)).background(if (color == 0) Lime else Color(0x33FFFFFF))
+            Modifier.clip(RoundedCornerShape(50)).background(if (color == 0) Lime else Theme.wash(0.20f))
                 .clickable { onChange(0) }.padding(horizontal = 14.dp, vertical = 8.dp)
-        ) { Text(noneLabel, color = if (color == 0) Color(0xFF2A1060) else Color.White, fontSize = 14.sp) }
+        ) { Text(noneLabel, color = if (color == 0) Color(0xFF2A1060) else Theme.ink, fontSize = 14.sp) }
         for ((_, c) in ThemePresets) {
             Box(
                 Modifier.size(34.dp).clip(CircleShape).background(Color(c))
-                    .border(if (color == c) 3.dp else 1.dp, if (color == c) Color.White else Color(0x66FFFFFF), CircleShape)
+                    .border(if (color == c) 3.dp else 1.dp, if (color == c) Theme.ink else Theme.wash(0.40f), CircleShape)
                     .clickable { onChange(c) }
             )
         }
@@ -2567,10 +2586,23 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
                 }
                 "theme" -> {
-                    Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Theme.brush()).border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(16.dp)))
+                    Text("背景の色", color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((label, m) in listOf("テーマカラー" to 0, "システムに合わせる (白/黒)" to 1, "常に黒" to 2, "常に白" to 3)) {
+                            val sel = UiSettings.bgMode == m
+                            Box(
+                                Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (sel) Lime else Theme.wash(0.2f))
+                                    .clickable { UiSettings.bgMode = m; UiSettings.save() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) { Text(label, color = if (sel) Color(0xFF2A1060) else Theme.ink, fontSize = 14.sp) }
+                        }
+                    }
+                    Text("白・黒にすると、テーマカラーのグラデーションは使いません (ボタンなどの色はテーマカラーのまま)。", color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(Theme.brush()).border(1.dp, Theme.wash(0.40f), RoundedCornerShape(16.dp)))
                     ColorPickerBlock("メインカラー", UiSettings.themeColor, "初期") { UiSettings.themeColor = it; UiSettings.save() }
                     ColorPickerBlock("2色目 (下側のグラデーション。なければ自動)", UiSettings.themeColor2, "自動") { UiSettings.themeColor2 = it; UiSettings.save() }
-                    Text("ボタンの本体やメニューの色もメインカラーに合わせて変わります。", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Text("ボタンの本体やメニューの色もメインカラーに合わせて変わります。", color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 "bgimage" -> {
                     SettingSwitch("背景画像を使う", UiSettings.bgImageOn) {
@@ -2579,13 +2611,13 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            "画像を選ぶ", color = Color.White, fontSize = 15.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x44FFFFFF))
+                            "画像を選ぶ", color = Theme.ink, fontSize = 15.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Theme.wash(0.27f))
                                 .clickable { imgPicker.launch(arrayOf("image/*")) }.padding(horizontal = 18.dp, vertical = 10.dp),
                         )
                         if (BgImage.exists(sctx)) Text(
                             "画像を削除", color = Color(0xFFFFB0A8), fontSize = 15.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF))
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Theme.wash(0.20f))
                                 .clickable { BgImage.clear(sctx) }.padding(horizontal = 18.dp, vertical = 10.dp),
                         )
                     }
@@ -2598,7 +2630,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 "library" -> {
             Text(
                 "ライブラリから外すフォルダ・曲を選ぶ >",
-                color = Color.White, fontSize = 15.sp,
+                color = Theme.ink, fontSize = 15.sp,
                 modifier = Modifier.fillMaxWidth().clickable { onExclude() }.padding(vertical = 12.dp),
             )
             SettingSwitch("スクロールバーを触ったとき、見出し文字 (A〜Z・あ〜ん) を出す", UiSettings.indexBubble) { UiSettings.indexBubble = it; UiSettings.save() }
@@ -2642,6 +2674,10 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 "player" -> {
             SectionTitle("再生画面")
             SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
+            SettingSwitch("再生中、最小化したジャケットの色を周りに漏らす", UiSettings.glowLeak) { UiSettings.glowLeak = it; UiSettings.save() }
+            SettingSlider("漏れる色の強さ・広さ", UiSettings.glowLeakStrength, 0.3f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
+                UiSettings.glowLeakStrength = it; UiSettings.save()
+            }
             SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }
             SettingSwitch("前後のジャケットを表示", UiSettings.sides) { UiSettings.sides = it; UiSettings.save() }
             SettingSwitch("「前へ」で3秒以降は曲の頭に戻る", UiSettings.restartOnPrev) { UiSettings.restartOnPrev = it; UiSettings.save() }
@@ -2684,18 +2720,18 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (sel) Lime else Color(0x33FFFFFF))
+                            .background(if (sel) Lime else Theme.wash(0.20f))
                             .clickable {
                                 sleepSel = min
                                 pc.setSleepTimer(min)
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) { Text(label, color = if (sel) Color(0xFF2A1060) else Color.White, fontSize = 14.sp) }
+                    ) { Text(label, color = if (sel) Color(0xFF2A1060) else Theme.ink, fontSize = 14.sp) }
                 }
             }
             if (sleepAt > 0L) {
                 val fmtT = java.text.SimpleDateFormat("HH:mm", Locale.JAPAN).format(java.util.Date(sleepAt))
-                Text("$fmtT に再生を止めます", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Text("$fmtT に再生を止めます", color = Theme.ink.copy(alpha = 0.85f), fontSize = 13.sp)
             }
                 }
             }
@@ -2798,6 +2834,42 @@ private fun artPalette(b: Bitmap): List<Color> {
 }
 
 private fun Color.scaled(k: Float) = Color((red * k).coerceIn(0f, 1f), (green * k).coerceIn(0f, 1f), (blue * k).coerceIn(0f, 1f), alpha)
+
+/** ジャケットの代表色が、ゆっくり形を変えながらジャケットの周りに広がる。 */
+@Composable
+private fun CoverGlow(song: Song?, cx: Float, cy: Float, size: Float, amount: Float) {
+    val ctx = LocalContext.current
+    val colors by produceState(DefaultPalette, song?.albumId) {
+        val sg = song ?: return@produceState
+        val bmp = ArtLoader.load(ctx, sg, 480) ?: return@produceState
+        value = withContext(Dispatchers.Default) { artPalette(bmp) }
+    }
+    val c0 by animateColorAsState(colors[1], tween(1200), label = "g0")
+    val c1 by animateColorAsState(colors[2], tween(1200), label = "g1")
+    val c2 by animateColorAsState(colors[3], tween(1200), label = "g2")
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "glow")
+    val ph by inf.animateFloat(
+        0f, (2 * Math.PI).toFloat(),
+        androidx.compose.animation.core.infiniteRepeatable(tween(11000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "ph",
+    )
+    Canvas(Modifier.fillMaxSize().zIndex(1f)) {
+        val cs = listOf(c0, c1, c2)
+        for (k in 0 until 3) {
+            val a = ph + k * 2.1f
+            val center = Offset(
+                cx + kotlin.math.cos(a) * size * 0.22f,
+                cy + kotlin.math.sin(a * 0.8f) * size * 0.22f,
+            )
+            val r = size * (1.35f + 0.12f * kotlin.math.sin(ph * 1.3f + k * 1.7f))
+            val al = (0.55f * amount * (0.85f + 0.15f * kotlin.math.sin(ph * 1.7f + k))).coerceIn(0f, 0.9f)
+            drawCircle(
+                Brush.radialGradient(listOf(cs[k].copy(alpha = al), cs[k].copy(alpha = al * 0.35f), Color.Transparent), center = center, radius = r),
+                radius = r, center = center,
+            )
+        }
+    }
+}
 
 @Composable
 private fun ArtBackground(song: Song?, visible: Boolean) {

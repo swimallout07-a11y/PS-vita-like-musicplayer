@@ -53,6 +53,9 @@ object UiSettings {
     var bgImgSat by mutableFloatStateOf(1f)
     var bgImgTint by mutableFloatStateOf(0.15f)
     var bgImgPlayer by mutableStateOf(true)
+    var bgMode by mutableIntStateOf(0)            // 0=テーマ色 1=システムに合わせて白/黒 2=黒 3=白
+    var glowLeak by mutableStateOf(true)          // 最小化ジャケットから色が漏れる
+    var glowLeakStrength by mutableFloatStateOf(1f)
 
     val tintColor get() = Color(tint)
     val glowColor get() = Color(glow)
@@ -90,6 +93,9 @@ object UiSettings {
         bgImgSat = p.getFloat("bgImgSat", bgImgSat)
         bgImgTint = p.getFloat("bgImgTint", bgImgTint)
         bgImgPlayer = p.getBoolean("bgImgPlayer", bgImgPlayer)
+        bgMode = p.getInt("bgMode", bgMode)
+        glowLeak = p.getBoolean("glowLeak", glowLeak)
+        glowLeakStrength = p.getFloat("glowLeakStrength", glowLeakStrength)
     }
 
     fun save() {
@@ -102,7 +108,7 @@ object UiSettings {
             ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
             ?.putBoolean("bgImageOn", bgImageOn)?.putInt("bgImageVer", bgImageVer)
             ?.putFloat("bgImgBlur", bgImgBlur)?.putFloat("bgImgBright", bgImgBright)
-            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
+            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)
             ?.apply()
     }
 

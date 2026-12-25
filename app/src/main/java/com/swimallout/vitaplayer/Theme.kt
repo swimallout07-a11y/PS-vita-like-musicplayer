@@ -40,11 +40,33 @@ object Theme {
 
     private fun parts(c: Int): FloatArray = FloatArray(3).also { android.graphics.Color.colorToHSV(c, it) }
 
+    /** システムがダークモードか (VitaRootが更新する) */
+    var systemDark by mutableStateOf(true)
+
+    /** 背景が白いとき true (文字を黒にする)。背景画像があるときは常に false。 */
+    val lightBg: Boolean
+        get() = !UiSettings.bgImageOn && when (UiSettings.bgMode) {
+            1 -> !systemDark
+            3 -> true
+            else -> false
+        }
+
+    /** 背景の上に直接のる文字・線の色 */
+    val ink: Color get() = if (lightBg) Color(0xFF1A1A1A) else Color.White
+
+    /** 背景の上に重ねる薄い面 (白or黒の透明) */
+    fun wash(alpha: Float): Color = (if (lightBg) Color.Black else Color.White).copy(alpha = alpha)
+
     val base: Int get() = UiSettings.themeColor.takeIf { it != 0 } ?: DEF
     val isDefault: Boolean get() = UiSettings.themeColor == 0 && UiSettings.themeColor2 == 0
 
     /** 背景の縦グラデーション (上=濃い → 下=明るい)。 */
     fun brush(): Brush {
+        when (UiSettings.bgMode) {
+            1 -> return androidx.compose.ui.graphics.SolidColor(if (systemDark) Color.Black else Color.White)
+            2 -> return androidx.compose.ui.graphics.SolidColor(Color.Black)
+            3 -> return androidx.compose.ui.graphics.SolidColor(Color.White)
+        }
         if (isDefault) {
             return Brush.verticalGradient(
                 0f to Color(0xFF6A2DD2), 0.5f to Color(0xFFA83DE0), 0.82f to Color(0xFFDC5BE0), 1f to Color(0xFFF08AEA),
