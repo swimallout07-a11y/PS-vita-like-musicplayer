@@ -687,10 +687,18 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 )
             }
 
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val openPlayer by rememberUpdatedState({ push(Screen.Player) })
+            val toggleNow by rememberUpdatedState({
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                pc.togglePlay()
+            })
             val lib2 = library
             val shown = entries.mapNotNull { e ->
                 val sg = lib2?.byId?.get(e.id) ?: return@mapNotNull null
-                val pos = (e.v - anchor) - slideVal
+                // 最小化中は、曲が変わった瞬間に今の曲を正面にする (切り替えの途中で古いジャケットが見えないように)
+                val flat = screen != Screen.Player && p <= 0.001f
+                val pos = if (flat) (e.v - state.curV).toFloat() else (e.v - anchor) - slideVal
                 if (abs(pos) < 2.5f) Triple(e, sg, pos) else null
             }
             for ((e, sg, pos) in shown) {
@@ -737,7 +745,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             }
                             .graphicsLayer { this.alpha = alpha }
                             .then(
-                                if (ap < 0.5f && screen != Screen.Player) Modifier.clickable { push(Screen.Player) }
+                                // タップで再生画面、長押しで再生/一時停止
+                                if (ap < 0.5f && screen != Screen.Player) Modifier.pointerInput(Unit) {
+                                    detectTapGestures(onTap = { openPlayer() }, onLongPress = { toggleNow() })
+                                }
                                 else Modifier
                             )
                             .then(
