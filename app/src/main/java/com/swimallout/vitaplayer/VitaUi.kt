@@ -2544,10 +2544,10 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(label, color = Theme.ink, fontSize = 15.sp)
-            Spacer(Modifier.weight(1f))
-            Text(text, color = Theme.ink.copy(alpha = 0.8f), fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Text(label, color = Theme.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text(text, color = Theme.ink.copy(alpha = 0.8f), fontSize = 14.sp, maxLines = 1, softWrap = false)
         }
         Slider(
             value = value, onValueChange = onChange, valueRange = range,
