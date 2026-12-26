@@ -3162,9 +3162,11 @@ private class WaterSim {
             float dx = (fc.x - origin.x) / side;
             float hover = side * 0.16;
 
-            // 海を斜めから見たときの遠近: 水際に近いほど波は横に細く詰まり、手前ほど大きなうねりになる
-            float zr = 1.0 / (dh * max(kv * 0.6, 1.0) / side * 1.5 + 0.10);
-            float2 q = float2(dx * zr * 0.55, zr * 0.9) * scl;
+            // 海を斜めから見たときの遠近: 奥ほど波は細かく詰まり、手前ほど大きなうねりになる
+            float z = side / (dh + side * 0.15);
+            float2 q = float2(dx * z * 6.0, z * 30.0) * scl;
+            // 1画素あたりの位相の進み。細かすぎる波はちらつくので弱める
+            float fpx = 30.0 * scl * z * z / side;
 
             // 向きと長さの違うたくさんの波 (沖から寄せるうねり + 小さなさざ波)
             float2 k0 = float2(0.6, 1.4);  float a0 = 0.60;
@@ -3173,6 +3175,12 @@ private class WaterSim {
             float2 k3 = float2(-3.2, 5.0); float a3 = 0.20;
             float2 k4 = float2(4.5, 7.0);  float a4 = 0.13;
             float2 k5 = float2(-5.5, 10.5); float a5 = 0.08;
+            a0 *= smoothstep(2.0, 0.8, k0.y * fpx);
+            a1 *= smoothstep(2.0, 0.8, k1.y * fpx);
+            a2 *= smoothstep(2.0, 0.8, k2.y * fpx);
+            a3 *= smoothstep(2.0, 0.8, k3.y * fpx);
+            a4 *= smoothstep(2.0, 0.8, k4.y * fpx);
+            a5 *= smoothstep(2.0, 0.8, k5.y * fpx);
             float p0 = dot(k0, q) - time * sqrt(length(k0)) * 1.1;
             float p1 = dot(k1, q) - time * sqrt(length(k1)) * 1.1 + 1.7;
             float p2 = dot(k2, q) - time * sqrt(length(k2)) * 1.1 + 3.1;
@@ -3181,7 +3189,8 @@ private class WaterSim {
             float p5 = dot(k5, q) - time * sqrt(length(k5)) * 1.1 + 0.6;
             float2 g = a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2)
                      + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
-            float h = a0 * sin(p0) + a1 * sin(p1) + a2 * sin(p2) + a3 * sin(p3) + a4 * sin(p4) + a5 * sin(p5);
+            // 反射は、波の面がこちらに傾いたところだけに出る (波と一緒に動き、形を変える)
+            float spec = smoothstep(0.15, 0.95, g.y * amp * 0.28);
             g *= amp * 0.05;
 
             // ジャケットの映り込み: 夜の海なので柄は分からない、にじんだ色の面
@@ -3203,41 +3212,21 @@ private class WaterSim {
             float inside = smoothstep(-0.10, 0.12, u) * smoothstep(-0.10, 0.12, 1.0 - u) * smoothstep(-0.05, 0.15, v) * smoothstep(-0.05, 0.10, 1.0 - v);
             float refl = 0.38 * exp(-d / (side * 0.8 * spread)) * inside * lift;
 
-            // 光の道: ジャケットの真下に、波の面が向いたところだけ光る横長の断片が縦に連なる。下ほど幅が広がる
+            // 光の道: ジャケットの真下がいちばん明るい
             float wid = side * (0.34 + 0.30 * clamp(d / side, 0.0, 2.0)) * spread;
             float xr = (fc.x - origin.x) / wid - g.x * 5.0;
-            float streak = exp(-xr * xr);
-            float facet = pow(clamp(0.5 + g.y * 10.0, 0.0, 1.0), 3.0);
-            float glint = streak * facet * exp(-d / (side * 1.9 * spread)) * lift;
+            float glint = exp(-xr * xr) * spec * exp(-d / (side * 1.9 * spread)) * lift;
 
-            // 光の当たる範囲: ジャケットを中心に、左右にも奥にも広くなだらかに弱まる (海は水平線のずっと先まで続いている)
-            float lx = (fc.x - origin.x) / (side * 3.2 * spread);
-            float ly = drc / (side * (drc < 0.0 ? 1.3 : 2.4) * spread);
-            float lit = exp(-(lx * lx + ly * ly) * 0.8);
-
-            // 海面のキラキラ: 小さな光の粒が、ばらばらに瞬く
-            float cell = side * 0.028;
-            float2 cid = floor(fc / cell);
-            float2 cf = fract(fc / cell);
-            float r1 = fract(sin(dot(cid, float2(12.9898, 78.233))) * 43758.5453);
-            float r2 = fract(sin(dot(cid, float2(39.3468, 11.135))) * 24634.6345);
-            float r3 = fract(sin(dot(cid, float2(26.6513, 91.327))) * 11251.3581);
-            float tw = pow(max(0.0, sin(time * (1.5 + r1 * 3.5) + r2 * 40.0)), 10.0);
-            float dotp = 1.0 - smoothstep(0.0, 0.30, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
-            float spark = step(0.40, r1) * tw * dotp * lit * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
+            // 光の届く範囲: 周りと奥へなだらかに弱まる
+            float lx = (fc.x - origin.x) / (side * 1.7 * spread) + g.x * 0.8;
+            float ly = drc / (side * (drc < 0.0 ? 0.9 : 2.0) * spread);
+            float lit = exp(-(lx * lx + ly * ly));
 
             half3 hot = mix(half3(c0), half3(1.0), 0.45);
-            half3 rgb = col * refl + hot * glint * 2.0;
-            rgb *= smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
-            // 光の当たる場所はすべて、波の面がこちらを向いたところが光る
-            // 波の筋: 奥へ行くほど細かく詰まる横長の波頭。足元の線より上の遠い海にも描く
-            float z = side / (dh + side * 0.15) * scl;
-            float w1 = sin(z * 55.0 + 1.8 * sin(dx * z * 9.0 + time * 0.7) - time * 2.0);
-            float w2 = sin(z * 83.0 - dx * z * 17.0 + time * 1.5 + g.y * 6.0);
-            float w3 = sin(z * 31.0 + dx * z * 23.0 - time * 1.1);
-            float crest = pow(clamp((w1 + w2 * 0.7 + w3 * 0.6) / 1.9, 0.0, 1.0), 2.0);
-            rgb += mix(half3(c0), half3(1.0), 0.3) * (crest * 0.30 + facet * 0.06 + 0.03) * lit;
-            rgb += mix(hot, half3(1.0), 0.5) * spark * 1.4;
+            // 映り込みは足元からなだらかに始め、波で切れ切れにする
+            half3 rgb = col * refl * (0.45 + 0.9 * spec) * smoothstep(0.0, side * 0.12, dr) + hot * glint * 0.8;
+            rgb *= smoothstep(side * 3.2, side * 2.0, d);
+            rgb += mix(half3(c0), half3(1.0), 0.3) * spec * lit * 0.45;
             // いちばん奥は線を出さず、少しずつ現れる
             half3 rgb2 = rgb * strength * smoothstep(0.0, side * 0.7, dh);
 
