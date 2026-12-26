@@ -2959,13 +2959,13 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                         UiSettings.glowSpread = it; UiSettings.save()
                     }
                     SettingSwitch("水面を波のシミュレーションで描く (Android 13以上。重い端末はオフ)", UiSettings.waterSim) { UiSettings.waterSim = it; UiSettings.save() }
-                    SettingSlider("波の高さ", UiSettings.waveAmp, 0.1f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveAmp)}") {
+                    SettingSlider("波の高さ", UiSettings.waveAmp, 0f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveAmp)}") {
                         UiSettings.waveAmp = it; UiSettings.save()
                     }
                     SettingSlider("波の速さ", UiSettings.waveSpeed, 0.1f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveSpeed)}") {
                         UiSettings.waveSpeed = it; UiSettings.save()
                     }
-                    SettingSlider("波の細かさ (大きいほど細かい)", UiSettings.waveScale, 0.4f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveScale)}") {
+                    SettingSlider("波の細かさ (大きいほど細かい)", UiSettings.waveScale, 0.4f..10f, "x${String.format(Locale.US, "%.1f", UiSettings.waveScale)}") {
                         UiSettings.waveScale = it; UiSettings.save()
                     }
                     SettingSlider("反射した地面側の光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
@@ -3149,6 +3149,22 @@ private class WaterSim {
         uniform float spread;
         uniform float3 c0;
 
+        // 大きなうねり (水面の起伏そのもの)。x = 高さ (-1〜1), yz = 傾き
+        float3 swell(float dx, float z) {
+            float2 q = float2(dx * z * 6.0, z * 30.0) * 0.6;
+            float2 k0 = float2(0.5, 1.2);  float a0 = 1.00;
+            float2 k1 = float2(-1.1, 1.9); float a1 = 0.60;
+            float2 k2 = float2(1.8, 2.9);  float a2 = 0.35;
+            float2 k3 = float2(-2.6, 4.6); float a3 = 0.18;
+            float p0 = dot(k0, q) - time * 1.25;
+            float p1 = dot(k1, q) - time * 1.63 + 1.7;
+            float p2 = dot(k2, q) - time * 2.03 + 3.1;
+            float p3 = dot(k3, q) - time * 2.53 + 4.4;
+            float h = (a0 * sin(p0) + a1 * sin(p1) + a2 * sin(p2) + a3 * sin(p3)) / 2.13;
+            float2 g = a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2) + a3 * k3 * cos(p3);
+            return float3(h, g);
+        }
+
         half4 main(float2 fc) {
             // 水面はジャケットより上から始まる。ジャケットが海に浮かんでいて、足元 (origin.y) が水に触れている
             float dh = fc.y - horizonY;
@@ -3162,25 +3178,46 @@ private class WaterSim {
             float dx = (fc.x - origin.x) / side;
             float hover = side * 0.16;
 
-            // 海を斜めから見たときの遠近: 奥ほど波は細かく詰まり、手前ほど大きなうねりになる
-            float z = side / (dh + side * 0.15);
-            float2 q = float2(dx * z * 6.0, z * 30.0) * scl;
-            // 1画素あたりの位相の進み。細かすぎる波はちらつくので弱める
+            // 立体の水面: 波の高さのぶんだけ面が持ち上がり、手前の波が奥を隠す。
+            // 見ている画素に最初に重なる点を、手前から奥へ順に探す
+            float e = min(0.2 * amp, 0.65);
+            float pd = dh + side * 0.15;
+            float nearD = pd / (1.0 - e);
+            float farD = pd / (1.0 + e);
+            float prevD = nearD;
+            float hitD = farD;
+            for (int i = 1; i <= 32; i++) {
+                float cur = mix(nearD, farD, float(i) / 32.0);
+                if (cur * (1.0 - e * swell(dx, side / cur).x) <= pd) { hitD = cur; break; }
+                prevD = cur;
+            }
+            for (int i = 0; i < 5; i++) {
+                float mid = (prevD + hitD) * 0.5;
+                if (mid * (1.0 - e * swell(dx, side / mid).x) <= pd) { hitD = mid; } else { prevD = mid; }
+            }
+            float z = side / hitD;
+            float3 big = swell(dx, z);
+            // うねりの上に乗る細かいさざ波
+            float2 q = float2(dx * z * 3.5, z * 30.0) * scl;
+            // 網目のような規則模様にならないように、波の並びをゆらがせる
+            q += float2(sin(q.y * 0.23 + q.x * 0.31 + time * 0.3) * 1.7 + sin(q.y * 0.61 - time * 0.2),
+                        sin(q.x * 0.47 - time * 0.25) * 1.3 + sin(q.x * 1.13 + q.y * 0.17) * 0.7);
+            // 1画素あたりの位相の進み。画素より細かい波はちらつくので弱める
             float fpx = 30.0 * scl * z * z / side;
 
-            // 向きと長さの違うたくさんの波 (沖から寄せるうねり + 小さなさざ波)
+            // 向きと長さの違うたくさんの波
             float2 k0 = float2(0.6, 1.4);  float a0 = 0.60;
             float2 k1 = float2(-0.9, 2.4); float a1 = 0.42;
             float2 k2 = float2(2.5, 3.2);  float a2 = 0.28;
             float2 k3 = float2(-3.2, 5.0); float a3 = 0.20;
             float2 k4 = float2(4.5, 7.0);  float a4 = 0.13;
             float2 k5 = float2(-5.5, 10.5); float a5 = 0.08;
-            a0 *= smoothstep(2.0, 0.8, k0.y * fpx);
-            a1 *= smoothstep(2.0, 0.8, k1.y * fpx);
-            a2 *= smoothstep(2.0, 0.8, k2.y * fpx);
-            a3 *= smoothstep(2.0, 0.8, k3.y * fpx);
-            a4 *= smoothstep(2.0, 0.8, k4.y * fpx);
-            a5 *= smoothstep(2.0, 0.8, k5.y * fpx);
+            a0 *= smoothstep(3.1, 1.8, k0.y * fpx);
+            a1 *= smoothstep(3.1, 1.8, k1.y * fpx);
+            a2 *= smoothstep(3.1, 1.8, k2.y * fpx);
+            a3 *= smoothstep(3.1, 1.8, k3.y * fpx);
+            a4 *= smoothstep(3.1, 1.8, k4.y * fpx);
+            a5 *= smoothstep(3.1, 1.8, k5.y * fpx);
             float p0 = dot(k0, q) - time * sqrt(length(k0)) * 1.1;
             float p1 = dot(k1, q) - time * sqrt(length(k1)) * 1.1 + 1.7;
             float p2 = dot(k2, q) - time * sqrt(length(k2)) * 1.1 + 3.1;
@@ -3189,9 +3226,11 @@ private class WaterSim {
             float p5 = dot(k5, q) - time * sqrt(length(k5)) * 1.1 + 0.6;
             float2 g = a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2)
                      + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
-            // 反射は、波の面がこちらに傾いたところだけに出る (波と一緒に動き、形を変える)
-            float spec = smoothstep(0.15, 0.95, g.y * amp * 0.28);
-            g *= amp * 0.05;
+            // 反射は波の面の向きだけで決まる (波の高さを変えても、光る範囲は変わらない)
+            float spec = smoothstep(0.15, 0.95, (g.y * 0.75 + big.z * 0.45) * 0.28);
+            // 波の山は明るく、谷は暗くして立体感を出す
+            float relief = clamp(1.0 + big.x * min(amp, 1.6) * 0.55, 0.15, 1.9);
+            g = (g + big.yz * 0.5) * 0.05;
 
             // ジャケットの映り込み: 夜の海なので柄は分からない、にじんだ色の面
             float hs = d + g.y * side * 1.3;
@@ -3226,7 +3265,8 @@ private class WaterSim {
             // 映り込みは足元からなだらかに始め、波で切れ切れにする
             half3 rgb = col * refl * (0.45 + 0.9 * spec) * smoothstep(0.0, side * 0.12, dr) + hot * glint * 0.8;
             rgb *= smoothstep(side * 3.2, side * 2.0, d);
-            rgb += mix(half3(c0), half3(1.0), 0.3) * spec * lit * 0.45;
+            rgb += mix(half3(c0), half3(1.0), 0.3) * (spec * 0.5 + max(big.x, 0.0) * min(amp, 1.6) * 0.07) * lit;
+            rgb *= relief;
             // いちばん奥は線を出さず、少しずつ現れる
             half3 rgb2 = rgb * strength * smoothstep(0.0, side * 0.7, dh);
 
