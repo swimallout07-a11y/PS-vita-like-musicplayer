@@ -655,6 +655,9 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val playOn by animateFloatAsState(
                 if (UiSettings.glowLeak && state.isPlaying) 1f else 0f, tween(900), label = "playOn",
             )
+            // 停止中は、最小化したジャケットそのものも暗くする (再生画面へ広がるにつれて元の明るさに戻る)
+            val stopped by animateFloatAsState(if (state.isPlaying) 0f else 1f, tween(900), label = "stopped")
+            val pauseDim = stopped * 0.6f * (1f - p)
             // 停止中は、火を消したランタンのように暗くなる (完全には消えない)
             val glowOn = if (UiSettings.glowLeak) UiSettings.glowOff + (1f - UiSettings.glowOff) * playOn else 0f
             val glowAmt = glowOn * (1f - p)
@@ -764,12 +767,12 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
-                        dim = (near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread,
+                        dim = ((near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread + if (isCur) pauseDim else 0f).coerceAtMost(0.75f),
                         neon = if (isCur) neonAmt else 0f,
                         neonColor = glowColors[0],
                         spinY = if (isCur) spinNow else 0f,
                         spinSong = if (isCur) spinSongObj else null,
-                        waterAlpha = if (isCur && !simOn) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
+                        waterAlpha = if (isCur && !simOn) (1f - pauseDim) * waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
