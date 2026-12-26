@@ -1468,12 +1468,12 @@ private fun ArtWithReflection(
                     if (neon > 0.01f && neonCol != null) {
                         val sz = size.width
                         val hot = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
-                        val reach = sz * 0.16f * UiSettings.neonSpread
+                        val reach = sz * 0.20f * UiSettings.neonSpread
                         val layers = 9
                         for (i in layers downTo 1) {
                             val f = i / layers.toFloat()
                             val grow = reach * f
-                            val al = (0.34f * neon * neonPulse * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
+                            val al = (0.50f * neon * neonPulse * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
                             drawRoundRect(
                                 color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - f).copy(alpha = al),
                                 topLeft = Offset(-grow, -grow),
@@ -1491,6 +1491,10 @@ private fun ArtWithReflection(
                         )
                     }
                     drawContent()
+                    // ジャケット自体が光源: 絵が内側から明るく、ほんのり白く飛ぶ
+                    if (neon > 0.01f) {
+                        drawRect(Color.White.copy(alpha = (0.14f * neon).coerceAtMost(0.35f)), blendMode = BlendMode.Plus)
+                    }
                     val k = (kotlin.math.abs(ang) / 60f).coerceIn(0f, 1f)
                     if (k > 0.01f) {
                         val farRight = ang > 0f
@@ -3133,31 +3137,35 @@ private class WaterSim {
         half4 main(float2 fc) {
             float d = fc.y - origin.y;
             if (d < 0.0) return half4(0.0);
+            float dx = (fc.x - origin.x) / side;
             float hover = side * 0.16;
-            float2 q = float2((fc.x - origin.x) / side, d / (side * 0.30)) * scl;
-            float h = 0.0;
-            float2 g = float2(0.0);
-            // 向きと速さの違う波を重ねる (深い水の波: 細かい波ほど速い)
-            float2 k0 = float2(3.1, 0.7);  float a0 = 0.50;
-            float2 k1 = float2(-2.4, 1.3); float a1 = 0.38;
-            float2 k2 = float2(5.3, -0.6); float a2 = 0.26;
-            float2 k3 = float2(1.6, 2.2);  float a3 = 0.22;
-            float2 k4 = float2(-4.6, -1.1); float a4 = 0.16;
-            float2 k5 = float2(8.7, 1.9);  float a5 = 0.09;
-            float p0 = dot(k0, q) + time * sqrt(length(k0)) * 1.3;
-            float p1 = dot(k1, q) + time * sqrt(length(k1)) * 1.3 + 1.7;
-            float p2 = dot(k2, q) + time * sqrt(length(k2)) * 1.3 + 3.1;
-            float p3 = dot(k3, q) + time * sqrt(length(k3)) * 1.3 + 4.4;
-            float p4 = dot(k4, q) + time * sqrt(length(k4)) * 1.3 + 5.9;
-            float p5 = dot(k5, q) + time * sqrt(length(k5)) * 1.3 + 0.6;
-            g += a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2)
-               + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
-            g *= amp * 0.06;
 
-            // 映り込み: 夜の水面なので、柄はほとんど分からない、にじんだ色の面になる (複数点を取って平均し、縦に長くぼかす)
-            float hs = d + g.y * side * 1.2;
+            // 海を斜めから見たときの遠近: 水際に近いほど波は横に細く詰まり、手前ほど大きなうねりになる
+            float zr = 1.0 / (d / side * 1.5 + 0.10);
+            float2 q = float2(dx * zr * 0.55, zr * 0.9) * scl;
+
+            // 向きと長さの違うたくさんの波 (沖から寄せるうねり + 小さなさざ波)
+            float2 k0 = float2(0.6, 1.4);  float a0 = 0.60;
+            float2 k1 = float2(-0.9, 2.4); float a1 = 0.42;
+            float2 k2 = float2(2.5, 3.2);  float a2 = 0.28;
+            float2 k3 = float2(-3.2, 5.0); float a3 = 0.20;
+            float2 k4 = float2(4.5, 7.0);  float a4 = 0.13;
+            float2 k5 = float2(-5.5, 10.5); float a5 = 0.08;
+            float p0 = dot(k0, q) - time * sqrt(length(k0)) * 1.1;
+            float p1 = dot(k1, q) - time * sqrt(length(k1)) * 1.1 + 1.7;
+            float p2 = dot(k2, q) - time * sqrt(length(k2)) * 1.1 + 3.1;
+            float p3 = dot(k3, q) - time * sqrt(length(k3)) * 1.1 + 4.4;
+            float p4 = dot(k4, q) - time * sqrt(length(k4)) * 1.1 + 5.9;
+            float p5 = dot(k5, q) - time * sqrt(length(k5)) * 1.1 + 0.6;
+            float2 g = a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2)
+                     + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
+            float h = a0 * sin(p0) + a1 * sin(p1) + a2 * sin(p2) + a3 * sin(p3) + a4 * sin(p4) + a5 * sin(p5);
+            g *= amp * 0.05;
+
+            // ジャケットの映り込み: 夜の海なので柄は分からない、にじんだ色の面
+            float hs = d + g.y * side * 1.3;
             float v = 1.0 - (hs - hover) / side;
-            float u = (fc.x + g.x * side * 1.1 - (origin.x - side * 0.5)) / side;
+            float u = (fc.x + g.x * side * 1.4 - (origin.x - side * 0.5)) / side;
             half3 col = half3(0.0);
             for (int i = 0; i < 10; i++) {
                 float fi = float(i);
@@ -3171,35 +3179,43 @@ private class WaterSim {
             col /= 10.0;
             col = mix(col, half3(c0) * 0.8, 0.25);
             float inside = smoothstep(-0.10, 0.12, u) * smoothstep(-0.10, 0.12, 1.0 - u) * smoothstep(-0.05, 0.15, v) * smoothstep(-0.05, 0.10, 1.0 - v);
-            float refl = 0.42 * exp(-d / (side * 0.85 * spread)) * inside;
+            float refl = 0.38 * exp(-d / (side * 0.8 * spread)) * inside;
 
-            // ランプの光のきらめき: 波の面がちょうどこちらを向いたところだけ光る。縦に伸びる
-            float xr = (fc.x - origin.x) / (side * 0.50 * spread) - g.x * 7.0;
+            // 光の道: ジャケットの真下に、波の面が向いたところだけ光る横長の断片が縦に連なる。下ほど幅が広がる
+            float wid = side * (0.34 + 0.30 * clamp(d / side, 0.0, 2.0)) * spread;
+            float xr = (fc.x - origin.x) / wid - g.x * 5.0;
             float streak = exp(-xr * xr);
-            float facet = pow(clamp(0.5 + g.y * 9.0, 0.0, 1.0), 3.0);
-            float glint = streak * facet * exp(-d / (side * 1.3 * spread));
+            float facet = pow(clamp(0.5 + g.y * 10.0, 0.0, 1.0), 3.0);
+            float glint = streak * facet * exp(-d / (side * 1.9 * spread));
 
-            // 海面のキラキラ: 小さな光の粒が、それぞれ違うタイミングでちらちら瞬く
-            float cell = side * 0.030;
+            // 海面のキラキラ: 小さな光の粒が、ばらばらに瞬く
+            float cell = side * 0.028;
             float2 cid = floor(fc / cell);
             float2 cf = fract(fc / cell);
             float r1 = fract(sin(dot(cid, float2(12.9898, 78.233))) * 43758.5453);
             float r2 = fract(sin(dot(cid, float2(39.3468, 11.135))) * 24634.6345);
             float r3 = fract(sin(dot(cid, float2(26.6513, 91.327))) * 11251.3581);
             float tw = pow(max(0.0, sin(time * (1.5 + r1 * 3.5) + r2 * 40.0)), 10.0);
-            float dotp = 1.0 - smoothstep(0.0, 0.32, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
-            float area = exp(-pow((fc.x - origin.x) / (side * 1.25 * spread), 2.0)) * exp(-d / (side * 1.7 * spread));
-            float spark = step(0.40, r1) * tw * dotp * area * (0.35 + facet * 1.4 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
-            // 波の谷にたまる、ほのかな色
-            float glow = exp(-d / (side * 0.55 * spread)) * exp(-pow((fc.x - origin.x) / (side * 1.1 * spread), 2.0)) * 0.20;
+            float dotp = 1.0 - smoothstep(0.0, 0.30, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
+            float area = exp(-pow((fc.x - origin.x) / (wid * 1.6), 2.0)) * exp(-d / (side * 1.8 * spread));
+            float spark = step(0.40, r1) * tw * dotp * area * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
 
-            half3 hot = mix(half3(c0), half3(1.0), 0.55);
-            half3 rgb = col * refl + hot * glint * 1.3 + mix(hot, half3(1.0), 0.5) * spark * 1.6 + half3(c0) * glow + half3(c1) * glow * 0.4;
-            rgb *= strength;
-            float edge = smoothstep(0.0, side * 0.25, d) * smoothstep(side * 3.2, side * 2.2, d);
-            rgb *= edge;
-            float a = clamp(max(max(rgb.r, rgb.g), rgb.b), 0.0, 1.0);
-            return half4(min(rgb, half3(a)), a);
+            half3 hot = mix(half3(c0), half3(1.0), 0.45);
+            half3 rgb = col * refl + hot * glint * 2.0 + mix(hot, half3(1.0), 0.5) * spark * 1.6;
+            rgb *= strength * smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
+
+            // 水際に走る、細い光の帯 (船体の下から左右の海へ薄く伸びる)
+            float bx = abs(dx);
+            float bd = d + h * side * 0.010;
+            float band = exp(-max(bd, 0.0) / (side * 0.030)) * exp(-bx / (side * 1.5 * spread));
+            band *= 0.60 + 0.40 * sin(q.x * 4.0 + time * 0.9 + h * 3.0);
+            band *= 0.45 + 0.55 * smoothstep(0.35, 0.75, bx);
+            float haze = exp(-d / (side * 0.14)) * exp(-bx / (side * 1.9 * spread)) * 0.16;
+            half3 bandCol = mix(half3(c1), half3(1.0), 0.25);
+            half3 rgb2 = rgb + bandCol * (band * 1.1 + haze) * strength * smoothstep(0.0, side * 0.004, d);
+
+            float a = clamp(max(max(rgb2.r, rgb2.g), rgb2.b), 0.0, 1.0);
+            return half4(min(rgb2, half3(a)), a);
         }
         """.trimIndent()
     )
@@ -3228,8 +3244,8 @@ private class WaterSim {
         with(scope) {
             drawRect(
                 ShaderBrush(shader),
-                topLeft = Offset(fx - size * 2.4f, fy),
-                size = androidx.compose.ui.geometry.Size(size * 4.8f, size * 3.3f),
+                topLeft = Offset(fx - size * 3.6f, fy),
+                size = androidx.compose.ui.geometry.Size(size * 7.2f, size * 3.4f),
             )
         }
     }
@@ -3312,7 +3328,9 @@ private fun CoverGlow(
             val fa = floorAmount
             val ctr = Offset(floorX + kotlin.math.sin(ph) * floorSize * 0.06f, floorY)
             val rx = floorSize * 3.8f * fs
+            val useSim = water != null && art != null && shownArt != null
             // 水面のつや: 水面の高さから下へ、ほんのり明るい面 (地面と水面を分ける)
+            if (!useSim) {
             val sc = Offset(floorX, floorY + floorSize * 0.45f)
             withTransform({ scale(1f, 0.28f, pivot = sc) }) {
                 val sr = floorSize * 5.0f * fs
@@ -3331,9 +3349,10 @@ private fun CoverGlow(
                     )
                 }
             }
+            }
             // 波のシミュレーション: 波の高さから、映り込みのゆがみと光のきらめきをその場で計算する
-            if (water != null && art != null && shownArt != null) {
-                water.draw(this, prevArt ?: art, shownArt ?: art, fade.value, waveT, floorX, floorY, floorSize, fa, fs, cs)
+            if (useSim) {
+                water.draw(this, prevArt ?: art!!, shownArt ?: art!!, fade.value, waveT, floorX, floorY, floorSize, fa, fs, cs)
             } else {
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
@@ -3348,8 +3367,8 @@ private fun CoverGlow(
             }
             }
         }
-        // ランプの周りのやわらかい光
-        if (amount > 0.01f) for (k in 0 until 3) {
+        // ランプの周りのやわらかい光 (波のシミュレーション中は、ジャケット自身が光るので出さない)
+        if (amount > 0.01f && !(water != null && art != null && shownArt != null)) for (k in 0 until 3) {
             val a = ph + k * 2.1f
             val center = Offset(cx + kotlin.math.cos(a) * size * 0.14f, cy + kotlin.math.sin(a * 0.8f) * size * 0.14f)
             val r = size * (1.15f + 0.10f * kotlin.math.sin(ph * 1.3f + k * 1.7f)) * s
