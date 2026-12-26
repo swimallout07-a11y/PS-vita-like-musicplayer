@@ -2796,6 +2796,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
     val titles = mapOf(
         "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "sleep" to "スリープタイマー", "library" to "ライブラリ",
+        "update" to "アップデート",
     )
     Column(Modifier.fillMaxSize()) {
         Header(if (section == null) "設定" else titles[section] ?: "設定")
@@ -2817,6 +2818,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
+                    CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
                 }
                 "theme" -> {
                     Text("背景の色", color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
@@ -2859,6 +2861,18 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSlider("鮮やかさ", UiSettings.bgImgSat, 0f..2f, "${(UiSettings.bgImgSat * 100).roundToInt()}%") { UiSettings.bgImgSat = it; UiSettings.save() }
                     SettingSlider("テーマ色のかぶせ", UiSettings.bgImgTint, 0f..0.8f, "${(UiSettings.bgImgTint * 100).roundToInt()}%") { UiSettings.bgImgTint = it; UiSettings.save() }
                     SettingSwitch("再生画面でもこの画像を使う (オフならジャケット色の動く背景)", UiSettings.bgImgPlayer) { UiSettings.bgImgPlayer = it; UiSettings.save() }
+                }
+                "update" -> {
+                    Text("今のバージョン: ビルド ${Updater.currentBuild(sctx)}", color = Theme.ink, fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    val label = if (Updater.newBuild > 0) "ダウンロードしてインストール" else "更新を確認"
+                    Text(
+                        label, color = Theme.ink.copy(alpha = if (Updater.busy) 0.4f else 1f), fontSize = 15.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Theme.wash(0.27f))
+                            .clickable(enabled = !Updater.busy) {
+                                if (Updater.newBuild > 0) Updater.downloadAndInstall(sctx) else Updater.check(sctx)
+                            }.padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                    Text(Updater.message, color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 "library" -> {
             Text(
@@ -3196,6 +3210,11 @@ private class WaterSim {
             float facet = pow(clamp(0.5 + g.y * 10.0, 0.0, 1.0), 3.0);
             float glint = streak * facet * exp(-d / (side * 1.9 * spread)) * lift;
 
+            // 光の当たる範囲: ジャケットを中心に、左右にも奥にも広くなだらかに弱まる (海は水平線のずっと先まで続いている)
+            float lx = (fc.x - origin.x) / (side * 3.2 * spread);
+            float ly = drc / (side * (drc < 0.0 ? 1.3 : 2.4) * spread);
+            float lit = exp(-(lx * lx + ly * ly) * 0.8);
+
             // 海面のキラキラ: 小さな光の粒が、ばらばらに瞬く
             float cell = side * 0.028;
             float2 cid = floor(fc / cell);
@@ -3205,19 +3224,22 @@ private class WaterSim {
             float r3 = fract(sin(dot(cid, float2(26.6513, 91.327))) * 11251.3581);
             float tw = pow(max(0.0, sin(time * (1.5 + r1 * 3.5) + r2 * 40.0)), 10.0);
             float dotp = 1.0 - smoothstep(0.0, 0.30, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
-            float area = exp(-pow((fc.x - origin.x) / (wid * 1.6), 2.0)) * exp(-d / (side * 1.8 * spread));
-            float spark = lift * step(0.40, r1) * tw * dotp * area * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
+            float spark = step(0.40, r1) * tw * dotp * lit * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
 
             half3 hot = mix(half3(c0), half3(1.0), 0.45);
-            half3 rgb = col * refl + hot * glint * 2.0 + mix(hot, half3(1.0), 0.5) * spark * 1.6;
-            rgb *= strength * smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
-
-            // 海の面: 上の境目は線を出さず、ジャケットの色がほのかに染みた暗い水が少しずつ現れる
-            float sea = smoothstep(0.0, side * 0.7, dh) * exp(-pow(abs(dx) / (side * 1.1 * spread), 2.0)) * 0.10;
-            half3 rgb2 = rgb + half3(c0) * sea * strength;
-            // 描く範囲の左右と上の端は、切れて見えないようにフェードアウトする
-            float edge = smoothstep(side * 3.0, side * 1.2, abs(fc.x - origin.x)) * smoothstep(0.0, side * 0.7, dh);
-            rgb2 *= edge;
+            half3 rgb = col * refl + hot * glint * 2.0;
+            rgb *= smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
+            // 光の当たる場所はすべて、波の面がこちらを向いたところが光る
+            // 波の筋: 奥へ行くほど細かく詰まる横長の波頭。足元の線より上の遠い海にも描く
+            float z = side / (dh + side * 0.15) * scl;
+            float w1 = sin(z * 55.0 + 1.8 * sin(dx * z * 9.0 + time * 0.7) - time * 2.0);
+            float w2 = sin(z * 83.0 - dx * z * 17.0 + time * 1.5 + g.y * 6.0);
+            float w3 = sin(z * 31.0 + dx * z * 23.0 - time * 1.1);
+            float crest = pow(clamp((w1 + w2 * 0.7 + w3 * 0.6) / 1.9, 0.0, 1.0), 2.0);
+            rgb += mix(half3(c0), half3(1.0), 0.3) * (crest * 0.30 + facet * 0.06 + 0.03) * lit;
+            rgb += mix(hot, half3(1.0), 0.5) * spark * 1.4;
+            // いちばん奥は線を出さず、少しずつ現れる
+            half3 rgb2 = rgb * strength * smoothstep(0.0, side * 0.7, dh);
 
             float a = clamp(max(max(rgb2.r, rgb2.g), rgb2.b), 0.0, 1.0);
             return half4(min(rgb2, half3(a)), a);
@@ -3250,8 +3272,8 @@ private class WaterSim {
         with(scope) {
             drawRect(
                 ShaderBrush(shader),
-                topLeft = Offset(fx - size * 3.0f, fy - size * 1.45f),
-                size = androidx.compose.ui.geometry.Size(size * 6.0f, size * 4.9f),
+                topLeft = Offset(0f, fy - size * 1.45f),
+                size = androidx.compose.ui.geometry.Size(scope.size.width, scope.size.height - fy + size * 1.45f),
             )
         }
     }

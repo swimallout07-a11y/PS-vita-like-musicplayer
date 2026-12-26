@@ -12,8 +12,10 @@ android {
         applicationId = "com.swimallout.vitaplayer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // CI のビルド番号をそのまま使う (リリースのタグ build-番号 と比べて更新を判定する)
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "1.0.$build"
     }
 
     // CI が keystore/debug.keystore.b64 から app/debug.keystore を復元する。
