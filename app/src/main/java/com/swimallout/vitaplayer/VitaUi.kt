@@ -3134,10 +3134,9 @@ private class WaterSim {
         uniform float strength;
         uniform float spread;
         uniform float3 c0;
-        uniform float3 c1;
 
         half4 main(float2 fc) {
-            // 水平線はジャケットより上。ジャケットが海に浮かんでいて、足元 (origin.y) が水に触れている
+            // 水面はジャケットより上から始まる。ジャケットが海に浮かんでいて、足元 (origin.y) が水に触れている
             float dh = fc.y - horizonY;
             if (dh < 0.0) return half4(0.0);
             float drc = fc.y - origin.y;
@@ -3213,16 +3212,12 @@ private class WaterSim {
             half3 rgb = col * refl + hot * glint * 2.0 + mix(hot, half3(1.0), 0.5) * spark * 1.6;
             rgb *= strength * smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
 
-            // 水平線: 真下付近だけが明るく、左右へは速やかに消える細い光の帯
-            float bx = abs(dx);
-            float bd = dh + h * side * 0.010;
-            float band = exp(-max(bd, 0.0) / (side * 0.020)) * exp(-pow(bx / (side * 0.85 * spread), 2.0));
-            band *= 0.65 + 0.35 * sin(q.x * 4.0 + time * 0.9 + h * 3.0);
-            float haze = exp(-dh / (side * 0.12)) * exp(-pow(bx / (side * 1.0 * spread), 2.0)) * 0.18;
-            // 海の面: 水平線から手前へ、ジャケットの色がほのかに染みた暗い水
-            float sea = smoothstep(0.0, side * 0.25, dh) * exp(-pow(bx / (side * 1.1 * spread), 2.0)) * 0.10;
-            half3 bandCol = mix(half3(c1), half3(1.0), 0.25);
-            half3 rgb2 = rgb + (bandCol * (band * 1.2 + haze) + half3(c0) * sea) * strength * smoothstep(0.0, side * 0.004, dh);
+            // 海の面: 上の境目は線を出さず、ジャケットの色がほのかに染みた暗い水が少しずつ現れる
+            float sea = smoothstep(0.0, side * 0.7, dh) * exp(-pow(abs(dx) / (side * 1.1 * spread), 2.0)) * 0.10;
+            half3 rgb2 = rgb + half3(c0) * sea * strength;
+            // 描く範囲の左右と上の端は、切れて見えないようにフェードアウトする
+            float edge = smoothstep(side * 3.0, side * 1.2, abs(fc.x - origin.x)) * smoothstep(0.0, side * 0.7, dh);
+            rgb2 *= edge;
 
             float a = clamp(max(max(rgb2.r, rgb2.g), rgb2.b), 0.0, 1.0);
             return half4(min(rgb2, half3(a)), a);
@@ -3252,7 +3247,6 @@ private class WaterSim {
         shader.setFloatUniform("strength", amount)
         shader.setFloatUniform("spread", spread)
         shader.setFloatUniform("c0", cs[0].red, cs[0].green, cs[0].blue)
-        shader.setFloatUniform("c1", cs[1].red, cs[1].green, cs[1].blue)
         with(scope) {
             drawRect(
                 ShaderBrush(shader),
