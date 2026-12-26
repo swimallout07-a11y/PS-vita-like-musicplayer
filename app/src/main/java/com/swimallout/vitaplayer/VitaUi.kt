@@ -3123,6 +3123,7 @@ private class WaterSim {
         uniform shader img;
         uniform shader img2;
         uniform float mixT;
+        uniform float avail;
         uniform float2 imgSize;
         uniform float time;
         uniform float2 origin;
@@ -3135,8 +3136,11 @@ private class WaterSim {
         uniform float3 c1;
 
         half4 main(float2 fc) {
-            float d = fc.y - origin.y;
-            if (d < 0.0) return half4(0.0);
+            float dr = fc.y - origin.y;
+            if (dr < 0.0) return half4(0.0);
+            // 画面の下までの余白が狭いときは、海の奥行きをその余白に収まるよう縦に縮めて見せる
+            float kv = clamp(side * 1.5 / max(avail, 1.0), 1.0, 5.0);
+            float d = dr * kv;
             float dx = (fc.x - origin.x) / side;
             float hover = side * 0.16;
 
@@ -3206,13 +3210,13 @@ private class WaterSim {
 
             // 水際に走る、細い光の帯 (船体の下から左右の海へ薄く伸びる)
             float bx = abs(dx);
-            float bd = d + h * side * 0.010;
-            float band = exp(-max(bd, 0.0) / (side * 0.030)) * exp(-bx / (side * 1.5 * spread));
+            float bd = dr + h * side * 0.010;
+            float band = exp(-max(bd, 0.0) / (side * 0.030)) * exp(-pow(bx / (side * 0.95 * spread), 2.0));
             band *= 0.60 + 0.40 * sin(q.x * 4.0 + time * 0.9 + h * 3.0);
             band *= 0.45 + 0.55 * smoothstep(0.35, 0.75, bx);
-            float haze = exp(-d / (side * 0.14)) * exp(-bx / (side * 1.9 * spread)) * 0.16;
+            float haze = exp(-dr / (side * 0.14)) * exp(-pow(bx / (side * 1.1 * spread), 2.0)) * 0.16;
             half3 bandCol = mix(half3(c1), half3(1.0), 0.25);
-            half3 rgb2 = rgb + bandCol * (band * 1.1 + haze) * strength * smoothstep(0.0, side * 0.004, d);
+            half3 rgb2 = rgb + bandCol * (band * 1.1 + haze) * strength * smoothstep(0.0, side * 0.004, dr);
 
             float a = clamp(max(max(rgb2.r, rgb2.g), rgb2.b), 0.0, 1.0);
             return half4(min(rgb2, half3(a)), a);
@@ -3231,6 +3235,7 @@ private class WaterSim {
         if (bmpA !== art) { shader.setInputShader("img", bs(art)); bmpA = art }
         if (bmpB !== prev) { shader.setInputShader("img2", bs(prev)); bmpB = prev }
         shader.setFloatUniform("mixT", mixT)
+        shader.setFloatUniform("avail", scope.size.height - fy)
         shader.setFloatUniform("imgSize", art.width.toFloat(), art.height.toFloat())
         shader.setFloatUniform("time", time)
         shader.setFloatUniform("origin", fx, fy)
