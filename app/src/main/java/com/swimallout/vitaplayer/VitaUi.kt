@@ -1520,7 +1520,7 @@ private fun ArtWithReflection(
             ReflectionLayer(bmp, side, side * reflection, attachedAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier)
             if (waterAlpha > 0.01f) {
                 // 水面を境に鏡写しになる位置 (ジャケットの下端から、水面までの距離の2倍下)
-                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f)
+                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f, UiSettings.shipLight)
             }
         }
        }
@@ -1529,8 +1529,13 @@ private fun ArtWithReflection(
 }
 
 @Composable
-private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier, strength: Float = 0.5f) {
+private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier, strength: Float = 0.5f, wave: Boolean = false) {
     if (alpha <= 0.005f) return
+    val waveT by androidx.compose.animation.core.rememberInfiniteTransition(label = "wave").animateFloat(
+        0f, (2 * Math.PI).toFloat(),
+        androidx.compose.animation.core.infiniteRepeatable(tween(5200, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "waveT",
+    )
     Canvas(
         modifier
             .size(width = side, height = height)
@@ -1541,7 +1546,30 @@ private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, mo
             }
     ) {
         val s = size.width
-        if (bmp != null) {
+        if (bmp != null && wave) {
+            // 波に揺られて、横に細かくちぎれた映り込み。遠い (下の) ほど大きく揺れる
+            val img = bmp.asImageBitmap()
+            val n = 44
+            val hh = size.height
+            val sh = hh / n
+            val bw = img.width
+            val bh = img.height
+            for (i in 0 until n) {
+                val y0 = i * sh
+                val d = (y0 + sh / 2f) / hh
+                val amp = s * 0.035f * (0.25f + d * 1.6f)
+                val dx = (kotlin.math.sin(waveT * 1.0f + i * 0.9f) * 0.65f + kotlin.math.sin(waveT * 1.7f + i * 2.3f) * 0.35f) * amp
+                val srcH = (sh / s * bh).coerceAtLeast(1f)
+                val srcY = (bh - (y0 + sh) / s * bh).coerceIn(0f, (bh - 1).toFloat())
+                withTransform({ scale(1f, -1f, Offset(s / 2f, y0 + sh / 2f)) }) {
+                    drawImage(
+                        img,
+                        srcOffset = IntOffset(0, srcY.toInt()), srcSize = IntSize(bw, srcH.toInt().coerceAtLeast(1)),
+                        dstOffset = IntOffset(dx.toInt(), y0.toInt()), dstSize = IntSize(s.toInt(), kotlin.math.ceil(sh).toInt() + 1),
+                    )
+                }
+            }
+        } else if (bmp != null) {
             withTransform({ scale(1f, -1f, Offset(s / 2f, s / 2f)) }) {
                 drawImage(bmp.asImageBitmap(), dstSize = IntSize(s.toInt(), s.toInt()))
             }
@@ -2909,6 +2937,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSlider("ジャケット側の光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
                         UiSettings.glowSpread = it; UiSettings.save()
                     }
+                    SettingSwitch("水面の反射を船の灯りのように (縦に揺れる光の筋・波打つ映り込み)", UiSettings.shipLight) { UiSettings.shipLight = it; UiSettings.save() }
                     SettingSlider("反射した地面側の光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
                         UiSettings.floorStrength = it; UiSettings.save()
                     }
@@ -3147,6 +3176,42 @@ private fun CoverGlow(
                         radius = rx * (1f - k * 0.35f), center = ctr,
                     )
                 }
+            }
+            // 船の灯りのように、水面へ縦に伸びる光の筋と、水際のうっすらした光の帯
+            if (UiSettings.shipLight) {
+                fun hash(i: Int): Float { val x = kotlin.math.sin(i * 12.9898f) * 43758.5453f; return x - kotlin.math.floor(x) }
+                val n = 15
+                for (i in 0 until n) {
+                    val u = i / (n - 1f) - 0.5f
+                    val x = floorX + u * floorSize * 1.15f * fs + kotlin.math.sin(ph * 1.8f + i * 1.7f) * floorSize * 0.012f
+                    val wd = floorSize * (0.018f + 0.05f * hash(i)) * (1f - kotlin.math.abs(u) * 0.8f)
+                    val len = floorSize * (0.55f + 1.05f * hash(i + 40)) * fs * (1f - kotlin.math.abs(u) * 0.55f)
+                    val base = androidx.compose.ui.graphics.lerp(cs[i % 3], Color.White, 0.35f)
+                    val segs = 7
+                    for (sI in 0 until segs) {
+                        val f0 = sI / segs.toFloat()
+                        val sy = floorY + floorSize * 0.04f + len * f0
+                        val shimmer = 0.35f + 0.65f * kotlin.math.sin(ph * 2.2f + i * 1.3f + sI * 1.1f).let { it * it }
+                        val al = (0.55f * fa * shimmer * (1f - f0) * (1f - kotlin.math.abs(u) * 0.7f)).coerceIn(0f, 0.9f)
+                        if (al < 0.01f) continue
+                        drawRoundRect(
+                            color = base.copy(alpha = al),
+                            topLeft = Offset(x - wd / 2f, sy),
+                            size = androidx.compose.ui.geometry.Size(wd, len / segs * (0.55f + 0.35f * hash(i * 9 + sI))),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(wd / 2f),
+                        )
+                    }
+                }
+                // 水際に走る細い光の帯
+                val bandH = floorSize * 0.035f
+                val bw = floorSize * 3.2f * fs
+                drawRect(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, cs[0].copy(alpha = 0.55f * fa), androidx.compose.ui.graphics.lerp(cs[1], Color.White, 0.4f).copy(alpha = 0.7f * fa), cs[2].copy(alpha = 0.55f * fa), Color.Transparent),
+                        startX = floorX - bw / 2f, endX = floorX + bw / 2f,
+                    ),
+                    topLeft = Offset(floorX - bw / 2f, floorY - bandH / 2f), size = androidx.compose.ui.geometry.Size(bw, bandH),
+                )
             }
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
