@@ -3149,6 +3149,20 @@ private class WaterSim {
         uniform float spread;
         uniform float3 c0;
 
+        float hash(float2 p) {
+            float3 p3 = fract(float3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
+
+        float noise(float2 p) {
+            float2 i = floor(p);
+            float2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), f.x),
+                       mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
+        }
+
         // 大きなうねり (水面の起伏そのもの)。x = 高さ (-1〜1), yz = 傾き
         float3 swell(float dx, float z) {
             float2 q = float2(dx * z * 6.0, z * 30.0) * 0.6;
@@ -3180,7 +3194,7 @@ private class WaterSim {
 
             // 立体の水面: 波の高さのぶんだけ面が持ち上がり、手前の波が奥を隠す。
             // 見ている画素に最初に重なる点を、手前から奥へ順に探す
-            float e = min(0.2 * amp, 0.65);
+            float e = min(0.06 * amp, 0.2);
             float pd = dh + side * 0.15;
             float nearD = pd / (1.0 - e);
             float farD = pd / (1.0 + e);
@@ -3229,7 +3243,19 @@ private class WaterSim {
             // 反射は波の面の向きだけで決まる (波の高さを変えても、光る範囲は変わらない)
             float spec = smoothstep(0.15, 0.95, (g.y * 0.75 + big.z * 0.45) * 0.28);
             // 波の山は明るく、谷は暗くして立体感を出す
-            float relief = clamp(1.0 + big.x * min(amp, 1.6) * 0.55, 0.15, 1.9);
+            float relief = clamp(1.0 + big.x * min(amp, 2.0) * 0.18, 0.6, 1.4);
+
+            // 反射: 波の曲面には沿わせず、横に短くちぎれた光にする。2層の揺らぎが重なった所だけが光り、動きに合わせて瞬く
+            float gz = side / mix(pd, hitD, 0.25);
+            float2 gp = float2(dx * gz * 9.0 * scl, gz * 80.0 * sqrt(scl));
+            float t = time;
+            float n1 = noise(gp + float2(t * 0.7, t * 1.6));
+            float n2 = noise(gp * float2(1.7, 1.3) + float2(31.7 - t * 1.1, 17.3 - t * 1.2));
+            float v2 = n1 + n2 + (spec - 0.3) * 0.25;
+            // 画素より細かくなる遠くでは、ちらつかないように平均の明るさに近づける
+            float fine = smoothstep(2.2, 1.0, 80.0 * sqrt(scl) * gz * gz / side);
+            float glitter = mix(0.08, smoothstep(1.18, 1.50, v2), fine);
+            float sparkle = smoothstep(1.48, 1.68, v2) * fine;
             g = (g + big.yz * 0.5) * 0.05;
 
             // ジャケットの映り込み: 夜の海なので柄は分からない、にじんだ色の面
@@ -3254,7 +3280,7 @@ private class WaterSim {
             // 光の道: ジャケットの真下がいちばん明るい
             float wid = side * (0.34 + 0.30 * clamp(d / side, 0.0, 2.0)) * spread;
             float xr = (fc.x - origin.x) / wid - g.x * 5.0;
-            float glint = exp(-xr * xr) * spec * exp(-d / (side * 1.9 * spread)) * lift;
+            float glint = exp(-xr * xr) * glitter * exp(-d / (side * 1.9 * spread)) * lift;
 
             // 光の届く範囲: 周りと奥へなだらかに弱まる
             float lx = (fc.x - origin.x) / (side * 1.7 * spread) + g.x * 0.8;
@@ -3263,9 +3289,10 @@ private class WaterSim {
 
             half3 hot = mix(half3(c0), half3(1.0), 0.45);
             // 映り込みは足元からなだらかに始め、波で切れ切れにする
-            half3 rgb = col * refl * (0.45 + 0.9 * spec) * smoothstep(0.0, side * 0.12, dr) + hot * glint * 0.8;
+            half3 rgb = col * refl * (0.55 + 0.8 * glitter) * smoothstep(0.0, side * 0.12, dr) + hot * glint * 0.8;
             rgb *= smoothstep(side * 3.2, side * 2.0, d);
-            rgb += mix(half3(c0), half3(1.0), 0.3) * (spec * 0.5 + max(big.x, 0.0) * min(amp, 1.6) * 0.07) * lit;
+            rgb += mix(half3(c0), half3(1.0), 0.3) * (glitter * 0.55 + 0.015) * lit;
+            rgb += mix(half3(c0), half3(1.0), 0.8) * sparkle * lit * 1.8;
             rgb *= relief;
             // いちばん奥は線を出さず、少しずつ現れる
             half3 rgb2 = rgb * strength * smoothstep(0.0, side * 0.7, dh);
