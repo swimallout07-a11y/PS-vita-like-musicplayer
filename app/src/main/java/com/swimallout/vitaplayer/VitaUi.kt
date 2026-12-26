@@ -3117,6 +3117,8 @@ private class WaterSim {
     private val shader = android.graphics.RuntimeShader(
         """
         uniform shader img;
+        uniform shader img2;
+        uniform float mixT;
         uniform float2 imgSize;
         uniform float time;
         uniform float2 origin;
@@ -3152,28 +3154,47 @@ private class WaterSim {
                + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
             g *= amp * 0.06;
 
-            // 映り込み: 水面の傾きで、映る位置が横にも縦にもずれる
+            // 映り込み: 夜の水面なので、柄はほとんど分からない、にじんだ色の面になる (複数点を取って平均し、縦に長くぼかす)
             float hs = d + g.y * side * 1.2;
             float v = 1.0 - (hs - hover) / side;
             float u = (fc.x + g.x * side * 1.1 - (origin.x - side * 0.5)) / side;
             half3 col = half3(0.0);
-            float inside = 0.0;
-            if (u > 0.0 && u < 1.0 && v > 0.0 && v < 1.0) {
-                col = img.eval(float2(u * imgSize.x, v * imgSize.y)).rgb;
-                inside = smoothstep(0.0, 0.04, u) * smoothstep(0.0, 0.04, 1.0 - u) * smoothstep(0.0, 0.03, 1.0 - v);
+            for (int i = 0; i < 10; i++) {
+                float fi = float(i);
+                float ang = fi * 2.399;
+                float r = sqrt((fi + 0.5) / 10.0);
+                float uu = clamp(u + cos(ang) * r * 0.16, 0.002, 0.998);
+                float vv = clamp(v + sin(ang) * r * 0.30 + 0.05 * d / side, 0.002, 0.998);
+                float2 pp = float2(uu * imgSize.x, vv * imgSize.y);
+                col += mix(img2.eval(pp).rgb, img.eval(pp).rgb, mixT);
             }
-            float refl = 0.62 * exp(-d / (side * 0.85 * spread)) * inside;
+            col /= 10.0;
+            col = mix(col, half3(c0) * 0.8, 0.25);
+            float inside = smoothstep(-0.10, 0.12, u) * smoothstep(-0.10, 0.12, 1.0 - u) * smoothstep(-0.05, 0.15, v) * smoothstep(-0.05, 0.10, 1.0 - v);
+            float refl = 0.42 * exp(-d / (side * 0.85 * spread)) * inside;
 
             // ランプの光のきらめき: 波の面がちょうどこちらを向いたところだけ光る。縦に伸びる
             float xr = (fc.x - origin.x) / (side * 0.50 * spread) - g.x * 7.0;
             float streak = exp(-xr * xr);
             float facet = pow(clamp(0.5 + g.y * 9.0, 0.0, 1.0), 3.0);
             float glint = streak * facet * exp(-d / (side * 1.3 * spread));
+
+            // 海面のキラキラ: 小さな光の粒が、それぞれ違うタイミングでちらちら瞬く
+            float cell = side * 0.030;
+            float2 cid = floor(fc / cell);
+            float2 cf = fract(fc / cell);
+            float r1 = fract(sin(dot(cid, float2(12.9898, 78.233))) * 43758.5453);
+            float r2 = fract(sin(dot(cid, float2(39.3468, 11.135))) * 24634.6345);
+            float r3 = fract(sin(dot(cid, float2(26.6513, 91.327))) * 11251.3581);
+            float tw = pow(max(0.0, sin(time * (1.5 + r1 * 3.5) + r2 * 40.0)), 10.0);
+            float dotp = 1.0 - smoothstep(0.0, 0.32, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
+            float area = exp(-pow((fc.x - origin.x) / (side * 1.25 * spread), 2.0)) * exp(-d / (side * 1.7 * spread));
+            float spark = step(0.40, r1) * tw * dotp * area * (0.35 + facet * 1.4 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
             // 波の谷にたまる、ほのかな色
             float glow = exp(-d / (side * 0.55 * spread)) * exp(-pow((fc.x - origin.x) / (side * 1.1 * spread), 2.0)) * 0.20;
 
             half3 hot = mix(half3(c0), half3(1.0), 0.55);
-            half3 rgb = col * refl + hot * glint * 1.3 + half3(c0) * glow + half3(c1) * glow * 0.4;
+            half3 rgb = col * refl + hot * glint * 1.3 + mix(hot, half3(1.0), 0.5) * spark * 1.6 + half3(c0) * glow + half3(c1) * glow * 0.4;
             rgb *= strength;
             float edge = smoothstep(0.0, side * 0.25, d) * smoothstep(side * 3.2, side * 2.2, d);
             rgb *= edge;
@@ -3182,16 +3203,18 @@ private class WaterSim {
         }
         """.trimIndent()
     )
-    private var shaderBmp: Bitmap? = null
+    private var bmpA: Bitmap? = null
+    private var bmpB: Bitmap? = null
+
+    private fun bs(b: Bitmap) = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
 
     fun draw(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope, art: Bitmap, time: Float,
+        scope: androidx.compose.ui.graphics.drawscope.DrawScope, prev: Bitmap, art: Bitmap, mixT: Float, time: Float,
         fx: Float, fy: Float, size: Float, amount: Float, spread: Float, cs: List<Color>,
     ) {
-        if (shaderBmp !== art) {
-            shader.setInputShader("img", android.graphics.BitmapShader(art, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP))
-            shaderBmp = art
-        }
+        if (bmpA !== art) { shader.setInputShader("img", bs(art)); bmpA = art }
+        if (bmpB !== prev) { shader.setInputShader("img2", bs(prev)); bmpB = prev }
+        shader.setFloatUniform("mixT", mixT)
         shader.setFloatUniform("imgSize", art.width.toFloat(), art.height.toFloat())
         shader.setFloatUniform("time", time)
         shader.setFloatUniform("origin", fx, fy)
@@ -3249,6 +3272,20 @@ private fun CoverGlow(
     val active = (amount > 0.01f || floorAmount > 0.01f) && c0.alpha > 0f
     var time by remember { mutableFloatStateOf(0f) }
     var waveT by remember { mutableFloatStateOf(0f) }
+    // 曲が変わったら、映り込みも光や色と同じ約1.2秒で、前のジャケットから次のジャケットへ溶け合う
+    var shownArt by remember { mutableStateOf<Bitmap?>(null) }
+    var prevArt by remember { mutableStateOf<Bitmap?>(null) }
+    val fade = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(art) {
+        val n = art ?: return@LaunchedEffect
+        if (shownArt == null) { shownArt = n; prevArt = n; return@LaunchedEffect }
+        if (n !== shownArt) {
+            prevArt = shownArt
+            shownArt = n
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(1200))
+        }
+    }
     val water = remember(sim) { if (sim && android.os.Build.VERSION.SDK_INT >= 33) WaterSim() else null }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -3295,8 +3332,8 @@ private fun CoverGlow(
                 }
             }
             // 波のシミュレーション: 波の高さから、映り込みのゆがみと光のきらめきをその場で計算する
-            if (water != null && art != null) {
-                water.draw(this, art, waveT, floorX, floorY, floorSize, fa, fs, cs)
+            if (water != null && art != null && shownArt != null) {
+                water.draw(this, prevArt ?: art, shownArt ?: art, fade.value, waveT, floorX, floorY, floorSize, fa, fs, cs)
             } else {
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
