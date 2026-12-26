@@ -177,7 +177,7 @@ class PlayerController(context: Context) {
         val idx = index.coerceIn(0, songs.lastIndex)
         original = songs
         if (shuffle != null) shuffleOn = shuffle
-        source = if (shuffleOn) listOf(songs[idx]) + spreadDuplicates(songs.filterIndexed { i, _ -> i != idx }.shuffled(), songs[idx]) else songs
+        source = if (shuffleOn) listOf(songs[idx]) + songs.filterIndexed { i, _ -> i != idx }.shuffled() else songs
         val cur = if (shuffleOn) 0 else idx
         shift = 0
         floorV = cur
@@ -246,7 +246,7 @@ class PlayerController(context: Context) {
         val vc = virt(c.getMediaItemAt(ci))
         val curSong = source[Math.floorMod(vc + shift, source.size)]
         shuffleOn = !shuffleOn
-        source = if (shuffleOn) listOf(curSong) + spreadDuplicates(original.filter { it.id != curSong.id }.shuffled(), curSong) else original
+        source = if (shuffleOn) listOf(curSong) + original.filter { it.id != curSong.id }.shuffled() else original
         val pos = if (shuffleOn) 0 else original.indexOfFirst { it.id == curSong.id }.coerceAtLeast(0)
         shift = pos - vc
         floorV = vc
@@ -370,30 +370,6 @@ class PlayerController(context: Context) {
         controller?.removeListener(listener)
         MediaController.releaseFuture(future)
         controller = null
-    }
-
-    /** 同じ曲 (曲名とアーティストが同じで、アルバムだけ違うもの) がシャッフルで連続しないように、離して並べ直す。 */
-    private fun spreadDuplicates(list: List<Song>, first: Song?): List<Song> {
-        fun key(s: Song) = s.title.trim().lowercase() + "\u0000" + s.artist.trim().lowercase()
-        val out = list.toMutableList()
-        var prev = first?.let { key(it) }
-        for (i in out.indices) {
-            if (key(out[i]) == prev) {
-                val dup = key(out[i])
-                // 後ろから、直前の曲とも違い、入れ替えた先の両隣とも重ならないものを探す
-                for (j in i + 1 until out.size) {
-                    val kj = key(out[j])
-                    if (kj == prev) continue
-                    val l = if (j - 1 == i) null else key(out[j - 1])
-                    val r = if (j + 1 < out.size) key(out[j + 1]) else null
-                    if (l == dup || r == dup) continue
-                    val t = out[i]; out[i] = out[j]; out[j] = t
-                    break
-                }
-            }
-            prev = key(out[i])
-        }
-        return out
     }
 
     private companion object {
