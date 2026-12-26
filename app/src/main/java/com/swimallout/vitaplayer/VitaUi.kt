@@ -3286,7 +3286,7 @@ private fun CoverGlow(
             fade.animateTo(1f, tween(1200))
         }
     }
-    val water = remember(sim) { if (sim && android.os.Build.VERSION.SDK_INT >= 33) WaterSim() else null }
+    val water = remember(sim) { if (sim && android.os.Build.VERSION.SDK_INT >= 33) { try { WaterSim() } catch (e: Throwable) { null } } else null }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         var last = 0L
