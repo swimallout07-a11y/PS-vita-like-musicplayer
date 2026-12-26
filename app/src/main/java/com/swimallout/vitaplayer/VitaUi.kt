@@ -3124,6 +3124,7 @@ private class WaterSim {
         uniform shader img2;
         uniform float mixT;
         uniform float avail;
+        uniform float horizonY;
         uniform float2 imgSize;
         uniform float time;
         uniform float2 origin;
@@ -3136,16 +3137,20 @@ private class WaterSim {
         uniform float3 c1;
 
         half4 main(float2 fc) {
-            float dr = fc.y - origin.y;
-            if (dr < 0.0) return half4(0.0);
+            // 水平線はジャケットより上。ジャケットが海に浮かんでいて、足元 (origin.y) が水に触れている
+            float dh = fc.y - horizonY;
+            if (dh < 0.0) return half4(0.0);
+            float drc = fc.y - origin.y;
+            float dr = max(drc, 0.0);
             // 画面の下までの余白が狭いときは、海の奥行きをその余白に収まるよう縦に縮めて見せる
             float kv = clamp(side * 1.5 / max(avail, 1.0), 1.0, 5.0);
             float d = dr * kv;
+            float lift = smoothstep(-side * 0.5, 0.0, drc);
             float dx = (fc.x - origin.x) / side;
             float hover = side * 0.16;
 
             // 海を斜めから見たときの遠近: 水際に近いほど波は横に細く詰まり、手前ほど大きなうねりになる
-            float zr = 1.0 / (d / side * 1.5 + 0.10);
+            float zr = 1.0 / (dh * max(kv * 0.6, 1.0) / side * 1.5 + 0.10);
             float2 q = float2(dx * zr * 0.55, zr * 0.9) * scl;
 
             // 向きと長さの違うたくさんの波 (沖から寄せるうねり + 小さなさざ波)
@@ -3183,14 +3188,14 @@ private class WaterSim {
             col /= 10.0;
             col = mix(col, half3(c0) * 0.8, 0.25);
             float inside = smoothstep(-0.10, 0.12, u) * smoothstep(-0.10, 0.12, 1.0 - u) * smoothstep(-0.05, 0.15, v) * smoothstep(-0.05, 0.10, 1.0 - v);
-            float refl = 0.38 * exp(-d / (side * 0.8 * spread)) * inside;
+            float refl = 0.38 * exp(-d / (side * 0.8 * spread)) * inside * lift;
 
             // 光の道: ジャケットの真下に、波の面が向いたところだけ光る横長の断片が縦に連なる。下ほど幅が広がる
             float wid = side * (0.34 + 0.30 * clamp(d / side, 0.0, 2.0)) * spread;
             float xr = (fc.x - origin.x) / wid - g.x * 5.0;
             float streak = exp(-xr * xr);
             float facet = pow(clamp(0.5 + g.y * 10.0, 0.0, 1.0), 3.0);
-            float glint = streak * facet * exp(-d / (side * 1.9 * spread));
+            float glint = streak * facet * exp(-d / (side * 1.9 * spread)) * lift;
 
             // 海面のキラキラ: 小さな光の粒が、ばらばらに瞬く
             float cell = side * 0.028;
@@ -3202,21 +3207,22 @@ private class WaterSim {
             float tw = pow(max(0.0, sin(time * (1.5 + r1 * 3.5) + r2 * 40.0)), 10.0);
             float dotp = 1.0 - smoothstep(0.0, 0.30, length(cf - float2(0.2 + 0.6 * r2, 0.2 + 0.6 * r3)));
             float area = exp(-pow((fc.x - origin.x) / (wid * 1.6), 2.0)) * exp(-d / (side * 1.8 * spread));
-            float spark = step(0.40, r1) * tw * dotp * area * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
+            float spark = lift * step(0.40, r1) * tw * dotp * area * (0.30 + facet * 1.5 + (0.5 + 0.5 * sin(p3 + p5)) * 0.5);
 
             half3 hot = mix(half3(c0), half3(1.0), 0.45);
             half3 rgb = col * refl + hot * glint * 2.0 + mix(hot, half3(1.0), 0.5) * spark * 1.6;
             rgb *= strength * smoothstep(0.0, side * 0.03, d) * smoothstep(side * 3.2, side * 2.0, d);
 
-            // 水際に走る、細い光の帯 (船体の下から左右の海へ薄く伸びる)
+            // 水平線: 真下付近だけが明るく、左右へは速やかに消える細い光の帯
             float bx = abs(dx);
-            float bd = dr + h * side * 0.010;
-            float band = exp(-max(bd, 0.0) / (side * 0.030)) * exp(-pow(bx / (side * 0.95 * spread), 2.0));
-            band *= 0.60 + 0.40 * sin(q.x * 4.0 + time * 0.9 + h * 3.0);
-            band *= 0.45 + 0.55 * smoothstep(0.35, 0.75, bx);
-            float haze = exp(-dr / (side * 0.14)) * exp(-pow(bx / (side * 1.1 * spread), 2.0)) * 0.16;
+            float bd = dh + h * side * 0.010;
+            float band = exp(-max(bd, 0.0) / (side * 0.020)) * exp(-pow(bx / (side * 0.85 * spread), 2.0));
+            band *= 0.65 + 0.35 * sin(q.x * 4.0 + time * 0.9 + h * 3.0);
+            float haze = exp(-dh / (side * 0.12)) * exp(-pow(bx / (side * 1.0 * spread), 2.0)) * 0.18;
+            // 海の面: 水平線から手前へ、ジャケットの色がほのかに染みた暗い水
+            float sea = smoothstep(0.0, side * 0.25, dh) * exp(-pow(bx / (side * 1.1 * spread), 2.0)) * 0.10;
             half3 bandCol = mix(half3(c1), half3(1.0), 0.25);
-            half3 rgb2 = rgb + bandCol * (band * 1.1 + haze) * strength * smoothstep(0.0, side * 0.004, dr);
+            half3 rgb2 = rgb + (bandCol * (band * 1.2 + haze) + half3(c0) * sea) * strength * smoothstep(0.0, side * 0.004, dh);
 
             float a = clamp(max(max(rgb2.r, rgb2.g), rgb2.b), 0.0, 1.0);
             return half4(min(rgb2, half3(a)), a);
@@ -3236,6 +3242,7 @@ private class WaterSim {
         if (bmpB !== prev) { shader.setInputShader("img2", bs(prev)); bmpB = prev }
         shader.setFloatUniform("mixT", mixT)
         shader.setFloatUniform("avail", scope.size.height - fy)
+        shader.setFloatUniform("horizonY", fy - size * 1.45f)
         shader.setFloatUniform("imgSize", art.width.toFloat(), art.height.toFloat())
         shader.setFloatUniform("time", time)
         shader.setFloatUniform("origin", fx, fy)
@@ -3249,8 +3256,8 @@ private class WaterSim {
         with(scope) {
             drawRect(
                 ShaderBrush(shader),
-                topLeft = Offset(fx - size * 3.6f, fy),
-                size = androidx.compose.ui.geometry.Size(size * 7.2f, size * 3.4f),
+                topLeft = Offset(fx - size * 3.0f, fy - size * 1.45f),
+                size = androidx.compose.ui.geometry.Size(size * 6.0f, size * 4.9f),
             )
         }
     }
