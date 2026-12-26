@@ -172,6 +172,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -709,9 +710,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 entries.firstOrNull { it.v == vv }?.let { library?.byId?.get(it.id) }
             }
             val glowColors = rememberGlowColors(current)
+            val glowArt = rememberArt(current, 480)
+            val simOn = UiSettings.waterSim && UiSettings.glowFloor && android.os.Build.VERSION.SDK_INT >= 33
             if (UiSettings.glowLeak) {
                 CoverGlow(
-                    glowColors, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
+                    glowColors, glowArt, simOn, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
                     floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear,
                 )
@@ -766,7 +769,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         neonColor = glowColors[0],
                         spinY = if (isCur) spinNow else 0f,
                         spinSong = if (isCur) spinSongObj else null,
-                        waterAlpha = if (isCur) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
+                        waterAlpha = if (isCur && !simOn) waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         modifier = Modifier
@@ -1520,7 +1523,7 @@ private fun ArtWithReflection(
             ReflectionLayer(bmp, side, side * reflection, attachedAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier)
             if (waterAlpha > 0.01f) {
                 // 水面を境に鏡写しになる位置 (ジャケットの下端から、水面までの距離の2倍下)
-                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f, UiSettings.shipLight)
+                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f, false)
             }
         }
        }
@@ -2937,7 +2940,16 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSlider("ジャケット側の光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
                         UiSettings.glowSpread = it; UiSettings.save()
                     }
-                    SettingSwitch("水面の反射を船の灯りのように (縦に揺れる光の筋・波打つ映り込み)", UiSettings.shipLight) { UiSettings.shipLight = it; UiSettings.save() }
+                    SettingSwitch("水面を波のシミュレーションで描く (Android 13以上。重い端末はオフ)", UiSettings.waterSim) { UiSettings.waterSim = it; UiSettings.save() }
+                    SettingSlider("波の高さ", UiSettings.waveAmp, 0.1f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveAmp)}") {
+                        UiSettings.waveAmp = it; UiSettings.save()
+                    }
+                    SettingSlider("波の速さ", UiSettings.waveSpeed, 0.1f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveSpeed)}") {
+                        UiSettings.waveSpeed = it; UiSettings.save()
+                    }
+                    SettingSlider("波の細かさ (大きいほど細かい)", UiSettings.waveScale, 0.4f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveScale)}") {
+                        UiSettings.waveScale = it; UiSettings.save()
+                    }
                     SettingSlider("反射した地面側の光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
                         UiSettings.floorStrength = it; UiSettings.save()
                     }
@@ -3100,6 +3112,106 @@ private object PaletteCache {
     @Synchronized fun put(id: Long, c: List<Color>) { map[id] = c }
 }
 
+/** 波の高さから映り込みと光のきらめきを計算する水面 (AGSL シェーダー。Android 13 以上)。 */
+private class WaterSim {
+    private val shader = android.graphics.RuntimeShader(
+        """
+        uniform shader img;
+        uniform float2 imgSize;
+        uniform float time;
+        uniform float2 origin;
+        uniform float side;
+        uniform float amp;
+        uniform float scl;
+        uniform float strength;
+        uniform float spread;
+        uniform float3 c0;
+        uniform float3 c1;
+
+        half4 main(float2 fc) {
+            float d = fc.y - origin.y;
+            if (d < 0.0) return half4(0.0);
+            float hover = side * 0.16;
+            float2 q = float2((fc.x - origin.x) / side, d / (side * 0.30)) * scl;
+            float h = 0.0;
+            float2 g = float2(0.0);
+            // 向きと速さの違う波を重ねる (深い水の波: 細かい波ほど速い)
+            float2 k0 = float2(3.1, 0.7);  float a0 = 0.50;
+            float2 k1 = float2(-2.4, 1.3); float a1 = 0.38;
+            float2 k2 = float2(5.3, -0.6); float a2 = 0.26;
+            float2 k3 = float2(1.6, 2.2);  float a3 = 0.22;
+            float2 k4 = float2(-4.6, -1.1); float a4 = 0.16;
+            float2 k5 = float2(8.7, 1.9);  float a5 = 0.09;
+            float p0 = dot(k0, q) + time * sqrt(length(k0)) * 1.3;
+            float p1 = dot(k1, q) + time * sqrt(length(k1)) * 1.3 + 1.7;
+            float p2 = dot(k2, q) + time * sqrt(length(k2)) * 1.3 + 3.1;
+            float p3 = dot(k3, q) + time * sqrt(length(k3)) * 1.3 + 4.4;
+            float p4 = dot(k4, q) + time * sqrt(length(k4)) * 1.3 + 5.9;
+            float p5 = dot(k5, q) + time * sqrt(length(k5)) * 1.3 + 0.6;
+            g += a0 * k0 * cos(p0) + a1 * k1 * cos(p1) + a2 * k2 * cos(p2)
+               + a3 * k3 * cos(p3) + a4 * k4 * cos(p4) + a5 * k5 * cos(p5);
+            g *= amp * 0.06;
+
+            // 映り込み: 水面の傾きで、映る位置が横にも縦にもずれる
+            float hs = d + g.y * side * 1.2;
+            float v = 1.0 - (hs - hover) / side;
+            float u = (fc.x + g.x * side * 1.1 - (origin.x - side * 0.5)) / side;
+            half3 col = half3(0.0);
+            float inside = 0.0;
+            if (u > 0.0 && u < 1.0 && v > 0.0 && v < 1.0) {
+                col = img.eval(float2(u * imgSize.x, v * imgSize.y)).rgb;
+                inside = smoothstep(0.0, 0.04, u) * smoothstep(0.0, 0.04, 1.0 - u) * smoothstep(0.0, 0.03, 1.0 - v);
+            }
+            float refl = 0.62 * exp(-d / (side * 0.85 * spread)) * inside;
+
+            // ランプの光のきらめき: 波の面がちょうどこちらを向いたところだけ光る。縦に伸びる
+            float xr = (fc.x - origin.x) / (side * 0.50 * spread) - g.x * 7.0;
+            float streak = exp(-xr * xr);
+            float facet = pow(clamp(0.5 + g.y * 9.0, 0.0, 1.0), 3.0);
+            float glint = streak * facet * exp(-d / (side * 1.3 * spread));
+            // 波の谷にたまる、ほのかな色
+            float glow = exp(-d / (side * 0.55 * spread)) * exp(-pow((fc.x - origin.x) / (side * 1.1 * spread), 2.0)) * 0.20;
+
+            half3 hot = mix(half3(c0), half3(1.0), 0.55);
+            half3 rgb = col * refl + hot * glint * 1.3 + half3(c0) * glow + half3(c1) * glow * 0.4;
+            rgb *= strength;
+            float edge = smoothstep(0.0, side * 0.25, d) * smoothstep(side * 3.2, side * 2.2, d);
+            rgb *= edge;
+            float a = clamp(max(max(rgb.r, rgb.g), rgb.b), 0.0, 1.0);
+            return half4(min(rgb, half3(a)), a);
+        }
+        """.trimIndent()
+    )
+    private var shaderBmp: Bitmap? = null
+
+    fun draw(
+        scope: androidx.compose.ui.graphics.drawscope.DrawScope, art: Bitmap, time: Float,
+        fx: Float, fy: Float, size: Float, amount: Float, spread: Float, cs: List<Color>,
+    ) {
+        if (shaderBmp !== art) {
+            shader.setInputShader("img", android.graphics.BitmapShader(art, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP))
+            shaderBmp = art
+        }
+        shader.setFloatUniform("imgSize", art.width.toFloat(), art.height.toFloat())
+        shader.setFloatUniform("time", time)
+        shader.setFloatUniform("origin", fx, fy)
+        shader.setFloatUniform("side", size)
+        shader.setFloatUniform("amp", UiSettings.waveAmp)
+        shader.setFloatUniform("scl", UiSettings.waveScale)
+        shader.setFloatUniform("strength", amount)
+        shader.setFloatUniform("spread", spread)
+        shader.setFloatUniform("c0", cs[0].red, cs[0].green, cs[0].blue)
+        shader.setFloatUniform("c1", cs[1].red, cs[1].green, cs[1].blue)
+        with(scope) {
+            drawRect(
+                ShaderBrush(shader),
+                topLeft = Offset(fx - size * 2.4f, fy),
+                size = androidx.compose.ui.geometry.Size(size * 4.8f, size * 3.3f),
+            )
+        }
+    }
+}
+
 /** 光とネオンが同じ色・同じタイミングで変わるように、色を1か所で作る。曲が変わると約1.2秒でゆっくり次の色へ。 */
 @Composable
 private fun rememberGlowColors(song: Song?): List<Color> {
@@ -3128,7 +3240,7 @@ private fun rememberGlowColors(song: Song?): List<Color> {
  */
 @Composable
 private fun CoverGlow(
-    gc: List<Color>, cx: Float, cy: Float, size: Float, amount: Float,
+    gc: List<Color>, art: Bitmap?, sim: Boolean, cx: Float, cy: Float, size: Float, amount: Float,
     floorX: Float, floorY: Float, floorSize: Float, floorAmount: Float,
 ) {
     val c0 = gc[0]
@@ -3136,12 +3248,17 @@ private fun CoverGlow(
     val c2 = gc[2]
     val active = (amount > 0.01f || floorAmount > 0.01f) && c0.alpha > 0f
     var time by remember { mutableFloatStateOf(0f) }
+    var waveT by remember { mutableFloatStateOf(0f) }
+    val water = remember(sim) { if (sim && android.os.Build.VERSION.SDK_INT >= 33) WaterSim() else null }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { n ->
-                if (last != 0L) time += (n - last) / 1e9f * UiSettings.glowSpeed
+                if (last != 0L) {
+                    time += (n - last) / 1e9f * UiSettings.glowSpeed
+                    waveT += (n - last) / 1e9f * UiSettings.waveSpeed
+                }
                 last = n
             }
         }
@@ -3177,42 +3294,10 @@ private fun CoverGlow(
                     )
                 }
             }
-            // 船の灯りのように、水面へ縦に伸びる光の筋と、水際のうっすらした光の帯
-            if (UiSettings.shipLight) {
-                fun hash(i: Int): Float { val x = kotlin.math.sin(i * 12.9898f) * 43758.5453f; return x - kotlin.math.floor(x) }
-                val n = 15
-                for (i in 0 until n) {
-                    val u = i / (n - 1f) - 0.5f
-                    val x = floorX + u * floorSize * 1.15f * fs + kotlin.math.sin(ph * 1.8f + i * 1.7f) * floorSize * 0.012f
-                    val wd = floorSize * (0.018f + 0.05f * hash(i)) * (1f - kotlin.math.abs(u) * 0.8f)
-                    val len = floorSize * (0.55f + 1.05f * hash(i + 40)) * fs * (1f - kotlin.math.abs(u) * 0.55f)
-                    val base = androidx.compose.ui.graphics.lerp(cs[i % 3], Color.White, 0.35f)
-                    val segs = 7
-                    for (sI in 0 until segs) {
-                        val f0 = sI / segs.toFloat()
-                        val sy = floorY + floorSize * 0.04f + len * f0
-                        val shimmer = 0.35f + 0.65f * kotlin.math.sin(ph * 2.2f + i * 1.3f + sI * 1.1f).let { it * it }
-                        val al = (0.55f * fa * shimmer * (1f - f0) * (1f - kotlin.math.abs(u) * 0.7f)).coerceIn(0f, 0.9f)
-                        if (al < 0.01f) continue
-                        drawRoundRect(
-                            color = base.copy(alpha = al),
-                            topLeft = Offset(x - wd / 2f, sy),
-                            size = androidx.compose.ui.geometry.Size(wd, len / segs * (0.55f + 0.35f * hash(i * 9 + sI))),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(wd / 2f),
-                        )
-                    }
-                }
-                // 水際に走る細い光の帯
-                val bandH = floorSize * 0.035f
-                val bw = floorSize * 3.2f * fs
-                drawRect(
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, cs[0].copy(alpha = 0.55f * fa), androidx.compose.ui.graphics.lerp(cs[1], Color.White, 0.4f).copy(alpha = 0.7f * fa), cs[2].copy(alpha = 0.55f * fa), Color.Transparent),
-                        startX = floorX - bw / 2f, endX = floorX + bw / 2f,
-                    ),
-                    topLeft = Offset(floorX - bw / 2f, floorY - bandH / 2f), size = androidx.compose.ui.geometry.Size(bw, bandH),
-                )
-            }
+            // 波のシミュレーション: 波の高さから、映り込みのゆがみと光のきらめきをその場で計算する
+            if (water != null && art != null) {
+                water.draw(this, art, waveT, floorX, floorY, floorSize, fa, fs, cs)
+            } else {
             // 水面に映るランプの光の柱 (光源の真下。水のゆらぎで少し揺れる)
             val col = cs[0]
             val sway = kotlin.math.sin(ph * 2f) * floorSize * 0.03f
@@ -3223,6 +3308,7 @@ private fun CoverGlow(
                     Brush.radialGradient(listOf(col.copy(alpha = 0.45f * fa), col.copy(alpha = 0.12f * fa), Color.Transparent), center = rc, radius = rr),
                     radius = rr, center = rc,
                 )
+            }
             }
         }
         // ランプの周りのやわらかい光
