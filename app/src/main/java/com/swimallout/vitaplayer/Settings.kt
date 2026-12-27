@@ -68,7 +68,7 @@ object UiSettings {
     var waveSpeed by mutableFloatStateOf(1f)        // 波の速さ
     var waveScale by mutableFloatStateOf(1f)        // 波の細かさ (大きいほど細かい波)
     var lockAnim by mutableStateOf(true)            // 起動時に Vita 風のめくるロック画面を出す
-    var lockWait by mutableFloatStateOf(3f)         // 自動でめくれるまでの時間 (秒)
+    var lockWait by mutableFloatStateOf(0.5f)         // 自動でめくれるまでの時間 (秒)
     var glowOff by mutableFloatStateOf(0.10f)       // 停止中の明るさ (消したランタン)
     var neon by mutableStateOf(true)                // 再生中、ジャケット自体を発光させる
     var neonStrength by mutableFloatStateOf(1f)

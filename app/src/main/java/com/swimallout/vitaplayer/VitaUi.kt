@@ -3007,10 +3007,10 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 }
                 "launch" -> {
                     SettingSwitch("起動時に、右上からめくるロック画面を出す", UiSettings.lockAnim) { UiSettings.lockAnim = it; UiSettings.save() }
-                    SettingSlider("自動でめくれるまでの時間 (秒)", UiSettings.lockWait, 1f..10f, "${UiSettings.lockWait.roundToInt()}秒") {
+                    SettingSlider("自動でめくれるまでの最短時間 (準備が遅いときはそれ以上かかる)", UiSettings.lockWait, 0f..5f, "${String.format(Locale.US, "%.1f", UiSettings.lockWait)}秒") {
                         UiSettings.lockWait = it; UiSettings.save()
                     }
-                    Text("待っている間に画面を5回タップすると、自分でめくれます。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text("隠し機能: めくれる前に画面を5回タップすると、自動でめくれなくなり、右上の角をつまんで自分でめくれます。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "sleep" -> {
             SectionTitle("スリープタイマー")

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +74,7 @@ private fun poly(pts: List<Offset>): Path = Path().apply {
 
 /**
  * PS Vita の起動直後のように、右上からページがめくれて、中のホーム画面が現れる。
- * 一定時間 (または準備ができてから) 経つと自動でめくれる。待っている間に5回タップすると、自分でめくれる。
+ * 読み込みが済めばすぐ自動でめくれる。隠し機能: 待っている間に5回タップすると自動でめくれなくなり、右上の角を自分でつまんでめくれる。
  */
 @Composable
 fun LaunchPeel(ready: Boolean) {
@@ -82,48 +83,68 @@ fun LaunchPeel(ready: Boolean) {
     val peel = remember { Animatable(0f) }      // 0 = めくれていない、1 = 完全にめくれた
     var taps by remember { mutableIntStateOf(0) }
     var started by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
-    fun start() {
+    fun finish() {
         if (started) return
         started = true
         scope.launch {
             peel.stop()
-            peel.animateTo(1f, tween(1000, easing = CubicBezierEasing(0.5f, 0f, 0.85f, 0.6f)))
+            peel.animateTo(1f, tween(if (manual) 520 else 1000, easing = CubicBezierEasing(0.5f, 0f, 0.85f, 0.6f)))
             done = true
         }
     }
 
-    // 自動: 一定時間たち、かつ読み込みが済んだらめくる。読み込みが終わらなくても、さらに3秒待てばめくる
+    // 自動: 準備が整ったらすぐめくる (待ち時間は設定。準備に時間がかかるときはそれより長くなる。最大でさらに6秒)
     LaunchedEffect(Unit) {
-        val wait = (UiSettings.lockWait * 1000f).toLong()
-        delay(wait)
+        delay((UiSettings.lockWait * 1000f).toLong())
         var extra = 0L
-        while (!started && !ready && extra < 3000L) { delay(100); extra += 100 }
-        start()
+        while (!manual && !started && !ready && extra < 6000L) { delay(50); extra += 50 }
+        if (!manual) finish()
     }
-    LaunchedEffect(ready) { /* ready の変化で再評価 */ }
 
     Box(
         Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures(onTap = {
-                    if (started) return@detectTapGestures
+                    if (started || manual) return@detectTapGestures
                     taps++
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (taps >= 5) {
+                        manual = true      // 自動でめくれなくなる。ここからは自分で角をつまんでめくる
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        start()
-                    } else {
-                        // 角がちょっとめくれて戻る (あと何回かが分かる)
-                        scope.launch {
-                            peel.animateTo(0.035f * taps, tween(110))
-                            peel.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
-                        }
                     }
                 })
+            }
+            .pointerInput(Unit) {
+                var grabbed = false
+                detectDragGestures(
+                    onDragStart = { o ->
+                        grabbed = manual && !started && o.x > size.width * 0.5f && o.y < size.height * 0.45f
+                    },
+                    onDragEnd = {
+                        if (grabbed) {
+                            grabbed = false
+                            if (peel.value > 0.28f) finish() else scope.launch { peel.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) }
+                        }
+                    },
+                    onDragCancel = {
+                        if (grabbed) { grabbed = false; scope.launch { peel.animateTo(0f) } }
+                    },
+                ) { change, _ ->
+                    if (!grabbed) return@detectDragGestures
+                    val w = size.width.toFloat()
+                    val h = size.height.toFloat()
+                    val diag = hypot(w, h)
+                    val nx = -w / diag
+                    val ny = h / diag
+                    // 指の位置が、折り目で裏返った角の位置になる
+                    val s = (((change.position.x - w) * nx + change.position.y * ny) / 2f).coerceAtLeast(0f)
+                    scope.launch { peel.snapTo((s / (diag * 1.02f)).coerceIn(0f, 1f)) }
+                    change.consume()
+                }
             }
             .drawWithContent {
                 val w = size.width
@@ -185,23 +206,13 @@ fun LaunchPeel(ready: Boolean) {
 
 @Composable
 private fun LockPage() {
-    val now = remember { Date() }
-    val time = remember { SimpleDateFormat("H:mm", Locale.JAPAN).format(now) }
-    val date = remember { SimpleDateFormat("M月d日 (E)", Locale.JAPAN).format(now) }
-    Box(Modifier.fillMaxSize().background(Theme.brush())) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().padding(top = 96.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(time, color = Theme.ink, fontSize = 88.sp, fontWeight = FontWeight.Light)
-            Text(date, color = Theme.ink.copy(alpha = 0.9f), fontSize = 20.sp)
-        }
+    Box(Modifier.fillMaxSize().background(Theme.brush()), contentAlignment = Alignment.Center) {
         Text(
-            "Music Vita",
-            color = Theme.ink.copy(alpha = 0.85f),
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp),
+            "MUSIC VITA",
+            color = Theme.ink,
+            fontSize = 40.sp,
+            fontWeight = FontWeight.Light,
+            letterSpacing = 8.sp,
         )
     }
 }
