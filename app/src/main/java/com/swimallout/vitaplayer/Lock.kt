@@ -80,6 +80,7 @@ private fun poly(pts: List<Offset>): Path = Path().apply {
 fun LaunchPeel(ready: Boolean) {
     var done by rememberSaveable { mutableStateOf(false) }
     if (done) return
+    val readyNow by androidx.compose.runtime.rememberUpdatedState(ready)
     val peel = remember { Animatable(0f) }      // 0 = めくれていない、1 = 完全にめくれた
     var taps by remember { mutableIntStateOf(0) }
     var started by remember { mutableStateOf(false) }
@@ -101,7 +102,7 @@ fun LaunchPeel(ready: Boolean) {
     LaunchedEffect(Unit) {
         delay((UiSettings.lockWait * 1000f).toLong())
         var extra = 0L
-        while (!manual && !started && !ready && extra < 6000L) { delay(50); extra += 50 }
+        while (!manual && !started && !readyNow && extra < 6000L) { delay(50); extra += 50 }
         if (!manual) finish()
     }
 
