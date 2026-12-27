@@ -1,5 +1,6 @@
 package com.swimallout.vitaplayer
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -1693,7 +1694,9 @@ private fun BackButton(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, m
 @Composable
 private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Header(stringResource(R.string.music))
+        val vctx = androidx.compose.ui.platform.LocalContext.current
+        val ver = remember { try { "ver." + vctx.packageManager.getPackageInfo(vctx.packageName, 0).versionName } catch (e: Throwable) { "" } }
+        Header(ver)
         VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
         VitaRow(stringResource(R.string.albums), null, index = 1, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
         VitaRow(stringResource(R.string.songs), null, index = 2, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
@@ -2008,10 +2011,14 @@ private fun PlayerScreen(
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (!dragging) pos = pc.position()
-            delay(250)
+    val lifeOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifeOwner) {
+        // 省電力: 画面が消えている間・アプリが裏にいる間は再生位置の更新を止める
+        lifeOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                if (!dragging) pos = pc.position()
+                delay(250)
+            }
         }
     }
 
