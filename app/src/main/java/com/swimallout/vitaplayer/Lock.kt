@@ -84,8 +84,24 @@ fun LaunchHost(content: @Composable () -> Unit) {
 }
 
 /** 画面の矩形 (l,t,w,h) を、角 (cx,cy) から法線 n の向きに距離 s の直線で切った多角形。 */
-private fun clipRect(l: Float, t: Float, w: Float, h: Float, cx: Float, cy: Float, nx: Float, ny: Float, s: Float, keepFar: Boolean): List<Offset> {
-    val pts = listOf(Offset(l, t), Offset(l + w, t), Offset(l + w, t + h), Offset(l, t + h))
+private fun roundedPoly(l: Float, t: Float, w: Float, h: Float, r: Float, seg: Int = 10): List<Offset> {
+    val out = ArrayList<Offset>()
+    fun arc(cx: Float, cy: Float, a0: Float) {
+        for (i in 0..seg) {
+            val a = Math.toRadians((a0 + 90.0 * i / seg)).let { it }
+            out += Offset(cx + r * kotlin.math.cos(a).toFloat(), cy + r * kotlin.math.sin(a).toFloat())
+        }
+    }
+    arc(l + r, t + r, 180f)
+    arc(l + w - r, t + r, 270f)
+    arc(l + w - r, t + h - r, 0f)
+    arc(l + r, t + h - r, 90f)
+    return out
+}
+
+/** 角の丸いカードを、角 (cx,cy) から法線 n の向きに距離 s の直線で切った多角形。 */
+private fun clipRect(l: Float, t: Float, w: Float, h: Float, r: Float, cx: Float, cy: Float, nx: Float, ny: Float, s: Float, keepFar: Boolean): List<Offset> {
+    val pts = roundedPoly(l, t, w, h, r)
     fun dist(p: Offset) = ((p.x - cx) * nx + (p.y - cy) * ny - s) * (if (keepFar) 1f else -1f)
     val out = ArrayList<Offset>()
     for (i in pts.indices) {
@@ -123,17 +139,14 @@ fun LaunchPeel() {
     val haptic = LocalHapticFeedback.current
     val readyNow by rememberUpdatedState(Launch.ready)
     var dragging by remember { mutableStateOf(false) }
-    // 最初から、右上の角が小さくぺらぺらと揺れている (Vita のロック画面と同じ)
-    val flutter by rememberInfiniteTransition(label = "flutter").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "flutterT",
-    )
+    val idlePv = remember { FloatArray(1) }   // めくり始める前の、固定の小さなめくれ (描画のときに決まる)
 
     fun finish() {
         if (started) return
         started = true
         scope.launch {
             peel.stop()
-            if (!dragging) peel.snapTo(0.06f + 0.035f * flutter)
+            if (!dragging && peel.value <= 0.02f) peel.snapTo(idlePv[0])
             peel.animateTo(1f, tween(if (manual) 520 else 900, easing = CubicBezierEasing(0.5f, 0f, 0.85f, 0.6f)))
             // めくれたあと、中身が全画面へ広がる
             val a = Animatable(0f)
@@ -188,14 +201,14 @@ fun LaunchPeel() {
                     val h = size.height.toFloat()
                     val cw = w * CARD
                     val ch = h * CARD
-                    val diag = hypot(cw, ch)
-                    val nx = -cw / diag
-                    val ny = ch / diag
+                    val reach = (cw + ch) * 0.70710678f
+                    val nx = -0.70710678f
+                    val ny = 0.70710678f
                     val cx = (w + cw) / 2f
                     val cy = (h - ch) / 2f
                     // 指の位置が、折り目で裏返った角の位置になる
                     val s = (((change.position.x - cx) * nx + (change.position.y - cy) * ny) / 2f).coerceAtLeast(0f)
-                    scope.launch { peel.snapTo((s / (diag * 1.02f)).coerceIn(0f, 1f)) }
+                    scope.launch { peel.snapTo((s / (reach * 1.02f)).coerceIn(0f, 1f)) }
                     change.consume()
                 }
             }
@@ -208,17 +221,20 @@ fun LaunchPeel() {
                 val ct = (h - ch) / 2f
                 val rr = 28.dp.toPx()
                 val diag = hypot(cw, ch)
-                val nx = -cw / diag
-                val ny = ch / diag
+                val reach = (cw + ch) * 0.70710678f     // 折り目は常に斜め45度 (参考画像と同じ)
+                val nx = -0.70710678f
+                val ny = 0.70710678f
                 val cx = cl + cw
                 val cy = ct
-                // めくり始める前は、角が小さくぺらぺら揺れる。つまんでいる間・めくっている間は、その動きに従う
-                val pv = if (started || dragging || peel.value > 0.02f) peel.value else 0.06f + 0.035f * flutter
-                val s = pv * diag * 1.02f
+                // めくり始める前は、右上の角が小さくめくれたまま固定。つまんでいる間・めくっている間は、その動きに従う
+                val idleS = cw * 0.075f
+                idlePv[0] = idleS / (reach * 1.02f)
+                val pv = if (started || dragging || peel.value > 0.02f) peel.value else idlePv[0]
+                val s = pv * reach * 1.02f
                 if (Launch.expand > 0f || pv >= 1f) return@drawWithContent   // めくり終わったあとは何も描かない
 
                 val cardPath = Path().apply { addRoundRect(RoundRect(cl, ct, cl + cw, ct + ch, CornerRadius(rr))) }
-                val remain = clipRect(cl, ct, cw, ch, cx, cy, nx, ny, s, keepFar = true)
+                val remain = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, s, keepFar = true)
                 if (remain.size >= 3) {
                     clipPath(cardPath) {
                         clipPath(poly(remain)) {
@@ -251,7 +267,7 @@ fun LaunchPeel() {
                     }
                 }
                 // めくれた角は、折り目で裏返って重なる (ページの裏側)
-                val peeled = clipRect(cl, ct, cw, ch, cx, cy, nx, ny, s, keepFar = false)
+                val peeled = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, s, keepFar = false)
                 if (peeled.size >= 3) {
                     val flap = peeled.map { p ->
                         val dd = (p.x - cx) * nx + (p.y - cy) * ny
@@ -280,41 +296,14 @@ fun LaunchPeel() {
     }
 }
 
-/** カードの中身: 簡略化したアイコンの円盤を後ろに置き、その上に MUSIC VITA の文字 (ユニバーサルミュージックのロゴの雰囲気)。 */
+/** カードの中身: 用意したロゴの画像 (透過の白いロゴ) を真ん中に置く。 */
 @Composable
 private fun LaunchCardContent() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            val r = size.width * CARD * 0.36f
-            val white = Color.White
-            // 円盤: 外周を二重の細い輪で
-            drawCircle(white.copy(alpha = 0.92f), radius = r, center = c, style = Stroke(width = 2.2.dp.toPx()))
-            drawCircle(white.copy(alpha = 0.40f), radius = r * 0.93f, center = c, style = Stroke(width = 1.dp.toPx()))
-            drawCircle(white.copy(alpha = 0.22f), radius = r * 0.60f, center = c, style = Stroke(width = 1.dp.toPx()))
-            drawCircle(white.copy(alpha = 0.55f), radius = r * 0.10f, center = c, style = Stroke(width = 1.5.dp.toPx()))
-            // 音符 (簡略化): 二つの玉と、桁でつないだ棒
-            val nb = Color.White.copy(alpha = 0.16f)
-            val u = r * 0.26f
-            val lx = c.x - u * 1.5f
-            val rx = c.x + u * 0.9f
-            val by = c.y + u * 1.9f
-            drawOval(nb, topLeft = Offset(lx - u * 0.9f, by - u * 0.55f), size = Size(u * 1.8f, u * 1.2f))
-            drawOval(nb, topLeft = Offset(rx - u * 0.9f, by - u * 0.55f - u * 0.5f), size = Size(u * 1.8f, u * 1.2f))
-            drawRect(nb, topLeft = Offset(lx + u * 0.75f, c.y - u * 1.8f), size = Size(u * 0.28f, by - (c.y - u * 1.8f)))
-            drawRect(nb, topLeft = Offset(rx + u * 0.75f, c.y - u * 2.3f), size = Size(u * 0.28f, by - u * 0.5f - (c.y - u * 2.3f)))
-            val beam = Path().apply {
-                moveTo(lx + u * 0.75f, c.y - u * 1.8f); lineTo(rx + u * 1.03f, c.y - u * 2.3f)
-                lineTo(rx + u * 1.03f, c.y - u * 1.6f); lineTo(lx + u * 0.75f, c.y - u * 1.1f); close()
-            }
-            drawPath(beam, nb)
-        }
-        Text(
-            "MUSIC VITA",
-            color = Color.White,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 7.sp,
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.launch_logo),
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth(CARD * 0.86f),
         )
     }
 }
