@@ -101,11 +101,25 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /** アプリを履歴 (最近使ったアプリ) から消したら、音楽を止めて通知を消し、アプリのプロセスも終わらせる。次に開くときは新しく起動する。 */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
+        try {
+            session?.player?.run {
+                playWhenReady = false
+                stop()
+                clearMediaItems()
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+            session?.run {
+                player.release()
+                release()
+            }
+            session = null
+        } catch (_: Exception) {
         }
+        stopSelf()
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     override fun onDestroy() {
