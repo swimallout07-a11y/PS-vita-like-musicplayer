@@ -922,6 +922,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             )
         }
       }
+        if (UiSettings.lockAnim) LaunchPeel(ready = rawSongs != null)
         // メニューの中から別のメニューを開いたとき、前の状態 (閉じかけ) を引き継がないよう、毎回作り直す
         dialogContent?.let { d -> key(d) { d { dialogContent = null } } }
         saving?.let { sv ->
@@ -2799,7 +2800,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
     val titles = mapOf(
         "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "sleep" to "スリープタイマー", "library" to "ライブラリ",
-        "update" to "アップデート",
+        "update" to "アップデート", "launch" to "起動アニメーション",
     )
     Column(Modifier.fillMaxSize()) {
         Header(if (section == null) "設定" else titles[section] ?: "設定")
@@ -2821,6 +2822,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
+                    CategoryRow("起動アニメーション", "起動時のめくるロック画面") { onOpen("launch", "起動アニメーション") }
                     CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
                 }
                 "theme" -> {
@@ -3002,6 +3004,13 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 UiSettings.bgBright = it; UiSettings.save()
             }
 
+                }
+                "launch" -> {
+                    SettingSwitch("起動時に、右上からめくるロック画面を出す", UiSettings.lockAnim) { UiSettings.lockAnim = it; UiSettings.save() }
+                    SettingSlider("自動でめくれるまでの時間 (秒)", UiSettings.lockWait, 1f..10f, "${UiSettings.lockWait.roundToInt()}秒") {
+                        UiSettings.lockWait = it; UiSettings.save()
+                    }
+                    Text("待っている間に画面を5回タップすると、自分でめくれます。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "sleep" -> {
             SectionTitle("スリープタイマー")
