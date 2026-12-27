@@ -227,8 +227,13 @@ private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
+    val fctx = LocalContext.current
+    remember(fctx) { AppFont.load(fctx); true }
     MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
-        LaunchHost { VitaRoot(pc, resumeTick) }
+        val fam = AppFont.family
+        androidx.compose.material3.ProvideTextStyle(if (fam != null) androidx.compose.ui.text.TextStyle(fontFamily = fam) else androidx.compose.ui.text.TextStyle.Default) {
+            LaunchHost { VitaRoot(pc, resumeTick) }
+        }
     }
 }
 
@@ -2861,8 +2866,17 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             android.widget.Toast.makeText(sctx, if (ok) "背景画像を設定しました" else "画像を読み込めませんでした", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sscope.launch {
+            val nm = try {
+                sctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            } catch (e: Throwable) { null } ?: "選んだフォント"
+            val ok = withContext(Dispatchers.IO) { AppFont.import(sctx, uri, nm) }
+            android.widget.Toast.makeText(sctx, if (ok) "フォントを設定しました" else "フォントを読み込めませんでした (ttf / otf を選んでください)", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val titles = mapOf(
-        "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
+        "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "neon" to "ネオン", "water" to "水面と波", "layout" to "ジャケットの配置", "sleep" to "スリープタイマー", "library" to "ライブラリ",
         "update" to "アップデート", "launch" to "起動アニメーション",
     )
@@ -2882,6 +2896,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("テーマカラー", "メインカラー・背景の色") { onOpen("theme", "テーマカラー") }
                     CategoryRow("背景画像", "好きな画像を背景に") { onOpen("bgimage", "背景画像") }
                     CategoryRow("ガラスの質感", "ボタンの透明度・屈折・色") { onOpen("glass", "ガラスの質感") }
+                    CategoryRow("フォント", if (AppFont.family != null) "使用中: ${AppFont.name}" else "好きなフォントファイルを選んで使う") { onOpen("font", "フォント") }
                     GroupHeader("再生画面")
                     CategoryRow("再生画面の動作", "画面の点灯・曲送りなど") { onOpen("player", "再生画面の動作") }
                     CategoryRow("ジャケットの配置", "大きさ・位置・角度・奥行き") { onOpen("layout", "ジャケットの配置") }
@@ -3085,6 +3100,25 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 UiSettings.bgBright = it; UiSettings.save()
             }
 
+                }
+                "font" -> {
+                    Text(if (AppFont.family != null) "使用中のフォント: ${AppFont.name}" else "今は標準のフォントです。", color = Theme.ink, fontSize = 15.sp)
+                    Text("春夏秋冬 あいうえお ABC abc 123 ♪", color = Theme.ink, fontSize = 22.sp, modifier = Modifier.padding(vertical = 10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Lime)
+                                .clickable { fontPicker.launch(arrayOf("*/*")) }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) { Text("フォントファイルを選ぶ", color = Color(0xFF2A1060), fontSize = 14.sp) }
+                        if (AppFont.family != null) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(50)).background(Theme.wash(0.20f))
+                                    .clickable { AppFont.clear(sctx) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) { Text("標準に戻す", color = Theme.ink, fontSize = 14.sp) }
+                        }
+                    }
+                    Text("端末にある ttf / otf のフォントを選べます。選んだフォントは、このアプリの中にコピーして使います (アプリには同梱しません)。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 "launch" -> {
                     SettingSwitch("起動時に、右上からめくるロック画面を出す", UiSettings.lockAnim) { UiSettings.lockAnim = it; UiSettings.save() }
