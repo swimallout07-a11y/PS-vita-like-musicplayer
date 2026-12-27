@@ -3,10 +3,6 @@ package com.swimallout.vitaplayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -126,29 +122,41 @@ private fun poly(pts: List<Offset>): Path = Path().apply {
     close()
 }
 
+private fun aEndFor(nx: Float, ny: Float, cw: Float, ch: Float) = (cw * kotlin.math.abs(nx) + ch * ny) * 2.1f
+
 /**
  * PS Vita の起動直後のように、黒い画面の真ん中のカードが、右上からめくれて中のホーム画面が現れ、全画面に広がる。
- * 読み込みが済めばすぐ自動でめくれる。隠し機能: めくれる前に5回タップすると自動でめくれなくなり、カードの右上の角をつまんで自分でめくれる。
+ * 読み込みが済めばすぐ自動でめくれる。隠し機能: めくれる前に5回タップすると自動でめくれなくなり、右上のめくれをつまんで自分でめくれる。
+ * めくれた角は、紙のように丸く巻いて、指の位置に付いてくる。
  */
 @Composable
 fun LaunchPeel() {
-    val peel = remember { Animatable(0f) }      // 0 = めくれていない、1 = 完全にめくれた
+    val peel = remember { Animatable(0f) }        // 0 = めくれていない、1 = 完全にめくれた (折り目の位置 / 最終位置)
+    val phi = remember { Animatable(45f) }        // 折り目の向き (角度)。指を動かすと、角が指の方を向く
     var taps by remember { mutableIntStateOf(0) }
     var started by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val readyNow by rememberUpdatedState(Launch.ready)
-    var dragging by remember { mutableStateOf(false) }
-    val idlePv = remember { FloatArray(1) }   // めくり始める前の、固定の小さなめくれ (描画のときに決まる)
+    val dims = remember { FloatArray(2) }         // カードの幅・高さ (描画のときに決まる)
+
+    fun nOf(): Pair<Float, Float> {
+        val r = Math.toRadians(phi.value.toDouble())
+        return (-kotlin.math.cos(r)).toFloat() to kotlin.math.sin(r).toFloat()
+    }
 
     fun finish() {
         if (started) return
         started = true
         scope.launch {
             peel.stop()
-            if (!dragging && peel.value <= 0.02f) peel.snapTo(idlePv[0])
-            peel.animateTo(1f, tween(if (manual) 520 else 900, easing = CubicBezierEasing(0.5f, 0f, 0.85f, 0.6f)))
+            val (nx, ny) = nOf()
+            val idleA = dims[0] * IDLE_CURL
+            val aE = aEndFor(nx, ny, dims[0], dims[1]).coerceAtLeast(1f)
+            if (!dragging) peel.snapTo(maxOf(peel.value, idleA / aE))
+            peel.animateTo(1f, tween(if (manual) 560 else 1000, easing = CubicBezierEasing(0.45f, 0f, 0.8f, 0.7f)))
             // めくれたあと、中身が全画面へ広がる
             val a = Animatable(0f)
             a.animateTo(1f, tween(560, easing = FastOutSlowInEasing)) { Launch.expand = value }
@@ -172,29 +180,45 @@ fun LaunchPeel() {
                     if (started || manual) return@detectTapGestures
                     taps++
                     if (taps >= 5) {
-                        manual = true      // 自動でめくれなくなる。ここからは自分で角をつまんでめくる
+                        manual = true      // 自動でめくれなくなる。ここからは自分でめくれをつまんでめくる
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                 })
             }
             .pointerInput(Unit) {
                 var grabbed = false
+                var offX = 0f
+                var offY = 0f
                 detectDragGestures(
                     onDragStart = { o ->
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
-                        grabbed = manual && !started && o.x > w * 0.5f && o.y < h * 0.45f
+                        val cw = w * CARD
+                        val ch = h * CARD
+                        val cx = (w + cw) / 2f
+                        val cy = (h - ch) / 2f
+                        grabbed = manual && !started && hypot(o.x - cx, o.y - cy) < cw * 0.42f
                         dragging = grabbed
+                        if (grabbed) {
+                            // 今のめくれの先端と、指の位置のずれを覚えておく (つかんだ瞬間に飛ばないように)
+                            val (nx, ny) = nOf()
+                            val a = maxOf(peel.value * aEndFor(nx, ny, cw, ch), cw * IDLE_CURL)
+                            offX = (cx + 2f * a * nx) - o.x
+                            offY = (cy + 2f * a * ny) - o.y
+                        }
                     },
                     onDragEnd = {
                         if (grabbed) {
                             grabbed = false
                             dragging = false
-                            if (peel.value > 0.28f) finish() else scope.launch { peel.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)); dragging = false }
+                            if (peel.value > 0.12f) finish() else scope.launch {
+                                launch { phi.animateTo(45f, tween(380)) }
+                                peel.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow))
+                            }
                         }
                     },
                     onDragCancel = {
-                        if (grabbed) { grabbed = false; dragging = false; scope.launch { peel.animateTo(0f) } }
+                        if (grabbed) { grabbed = false; dragging = false; scope.launch { phi.animateTo(45f); peel.animateTo(0f) } }
                     },
                 ) { change, _ ->
                     if (!grabbed) return@detectDragGestures
@@ -202,14 +226,21 @@ fun LaunchPeel() {
                     val h = size.height.toFloat()
                     val cw = w * CARD
                     val ch = h * CARD
-                    val reach = (cw + ch) * 0.70710678f
-                    val nx = -0.70710678f
-                    val ny = 0.70710678f
                     val cx = (w + cw) / 2f
                     val cy = (h - ch) / 2f
-                    // 指の位置が、折り目で裏返った角の位置になる
-                    val s = (((change.position.x - cx) * nx + (change.position.y - cy) * ny) / 2f).coerceAtLeast(0f)
-                    scope.launch { peel.snapTo((s / (reach * 1.02f)).coerceIn(0f, 1f)) }
+                    // 先端が指の位置に来るように、折り目の向きと位置を決める
+                    val dx = change.position.x + offX - cx
+                    val dy = change.position.y + offY - cy
+                    val len = hypot(dx, dy)
+                    if (len > 6f) {
+                        val ang = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), (-dx).toDouble())).toFloat().coerceIn(12f, 78f)
+                        scope.launch { phi.snapTo(ang) }
+                    }
+                    val r = Math.toRadians(phi.value.toDouble())
+                    val nx = (-kotlin.math.cos(r)).toFloat()
+                    val ny = kotlin.math.sin(r).toFloat()
+                    val a = len / 2f
+                    scope.launch { peel.snapTo((a / aEndFor(nx, ny, cw, ch)).coerceIn(0f, 1f)) }
                     change.consume()
                 }
             }
@@ -218,24 +249,25 @@ fun LaunchPeel() {
                 val h = size.height
                 val cw = w * CARD
                 val ch = h * CARD
+                dims[0] = cw
+                dims[1] = ch
                 val cl = (w - cw) / 2f
                 val ct = (h - ch) / 2f
                 val rr = 28.dp.toPx()
                 val diag = hypot(cw, ch)
-                val reach = (cw + ch) * 0.70710678f     // 折り目は常に斜め45度 (参考画像と同じ)
-                val nx = -0.70710678f
-                val ny = 0.70710678f
                 val cx = cl + cw
                 val cy = ct
+                val rad = Math.toRadians(phi.value.toDouble())
+                val nx = (-kotlin.math.cos(rad)).toFloat()
+                val ny = kotlin.math.sin(rad).toFloat()
+                val aEnd = aEndFor(nx, ny, cw, ch)
                 // めくり始める前は、右上の角が小さくめくれたまま固定。つまんでいる間・めくっている間は、その動きに従う
-                val idleS = cw * 0.075f
-                idlePv[0] = idleS / (reach * 1.02f)
-                val pv = if (started || dragging || peel.value > 0.02f) peel.value else idlePv[0]
-                val s = pv * reach * 1.02f
-                if (Launch.expand > 0f || pv >= 1f) return@drawWithContent   // めくり終わったあとは何も描かない
+                var a = peel.value * aEnd
+                if (!started && !dragging) a = maxOf(a, cw * IDLE_CURL)
+                if (Launch.expand > 0f || peel.value >= 1f) return@drawWithContent   // めくり終わったあとは何も描かない
 
                 val cardPath = Path().apply { addRoundRect(RoundRect(cl, ct, cl + cw, ct + ch, CornerRadius(rr))) }
-                val remain = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, s, keepFar = true)
+                val remain = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, a, keepFar = true)
                 if (remain.size >= 3) {
                     clipPath(cardPath) {
                         clipPath(poly(remain)) {
@@ -251,44 +283,54 @@ fun LaunchPeel() {
                         }
                     }
                 }
-                if (s <= 0.5f) return@drawWithContent
-                val fx = cx + nx * s
-                val fy = cy + ny * s
-                // 折り目の影 (残ったページ側へ)
+                if (a <= 0.5f) return@drawWithContent
+                val fx = cx + nx * a
+                val fy = cy + ny * a
+                // 折り目のきわの影 (残ったページ側へ)
                 if (remain.size >= 3) {
                     clipPath(cardPath) {
                         clipPath(poly(remain)) {
                             drawRect(
                                 Brush.linearGradient(
-                                    listOf(Color(0x77000000), Color.Transparent),
-                                    start = Offset(fx, fy), end = Offset(fx + nx * 46f, fy + ny * 46f),
+                                    listOf(Color(0x66000000), Color.Transparent),
+                                    start = Offset(fx, fy), end = Offset(fx + nx * 56f, fy + ny * 56f),
                                 ),
                             )
                         }
                     }
                 }
-                // めくれた角は、折り目で裏返って重なる (ページの裏側)
-                val peeled = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, s, keepFar = false)
+                // めくれた部分は、折り目で円筒のように丸く巻いてから、残ったページの上に折り返される (ページの裏側)
+                val peeled = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, a, keepFar = false)
                 if (peeled.size >= 3) {
-                    val flap = peeled.map { p ->
-                        val dd = (p.x - cx) * nx + (p.y - cy) * ny
-                        val k = 2f * (s - dd)
-                        Offset(p.x + k * nx, p.y + k * ny)
+                    val roll = minOf(8.dp.toPx(), a / (Math.PI.toFloat() * 1.25f))   // 巻きの半径
+                    val tx = -ny
+                    val ty = nx
+                    // 点 (u, v) → 画面。u は角から折り目の向き、v はそれに直交
+                    fun mapX(u: Float): Float {
+                        val l = a - u                      // 折り目からの紙の長さ
+                        val th = l / roll
+                        return if (th < Math.PI.toFloat()) a - roll * kotlin.math.sin(th) else a + (l - roll * Math.PI.toFloat())
                     }
-                    val fp = poly(flap)
-                    clipPath(fp) {
-                        drawRect(
-                            Brush.linearGradient(
-                                listOf(Color(0xFFF2F2F5), Color(0xFFB9B9C4), Color(0xFFEDEDF2)),
-                                start = Offset(fx - nx * 4f, fy - ny * 4f), end = Offset(fx - nx * 260f, fy - ny * 260f),
-                            ),
-                        )
-                        drawRect(
-                            Brush.linearGradient(
-                                listOf(Color(0x44000000), Color.Transparent),
-                                start = Offset(fx, fy), end = Offset(fx - nx * 40f, fy - ny * 40f),
-                            ),
-                        )
+                    val step = 3f
+                    var l1 = 0f
+                    while (l1 < a) {
+                        val l2 = minOf(l1 + step, a)
+                        val uHi = a - l1
+                        val uLo = a - l2 - 0.8f          // すき間が出ないよう、少し重ねる
+                        var part = clipRect2(peeled, cx, cy, nx, ny, uLo, keepFar = true)
+                        part = clipRect2(part, cx, cy, nx, ny, uHi, keepFar = false)
+                        if (part.size >= 3) {
+                            val mapped = part.map { p ->
+                                val u = (p.x - cx) * nx + (p.y - cy) * ny
+                                val v = (p.x - cx) * tx + (p.y - cy) * ty
+                                val x = mapX(u.coerceIn(0f, a))
+                                Offset(cx + x * nx + v * tx, cy + x * ny + v * ty)
+                            }
+                            val th = ((l1 + l2) / 2f) / roll
+                            val b = if (th >= Math.PI.toFloat()) 0.97f else (0.90f - 0.42f * kotlin.math.cos(th)).coerceIn(0.50f, 1.0f)
+                            drawPath(poly(mapped), Color(0.84f * b, 0.84f * b, 0.87f * b))
+                        }
+                        l1 = l2
                     }
                 }
             },
@@ -296,6 +338,26 @@ fun LaunchPeel() {
         LaunchCardContent()
     }
 }
+
+/** 既に切り出した多角形 pts を、さらに u = s の直線で切る。 */
+private fun clipRect2(pts: List<Offset>, cx: Float, cy: Float, nx: Float, ny: Float, s: Float, keepFar: Boolean): List<Offset> {
+    fun dist(p: Offset) = ((p.x - cx) * nx + (p.y - cy) * ny - s) * (if (keepFar) 1f else -1f)
+    val out = ArrayList<Offset>()
+    for (i in pts.indices) {
+        val p = pts[i]
+        val q = pts[(i + 1) % pts.size]
+        val dp = dist(p)
+        val dq = dist(q)
+        if (dp >= 0f) out += p
+        if ((dp >= 0f) != (dq >= 0f)) {
+            val k = dp / (dp - dq)
+            out += Offset(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k)
+        }
+    }
+    return out
+}
+
+private const val IDLE_CURL = 0.095f   // めくり始める前の、角のめくれの大きさ (カードの幅に対する比率)
 
 /** カードの中身: 用意したロゴの画像 (透過の白いロゴ) を真ん中に置く。 */
 @Composable
