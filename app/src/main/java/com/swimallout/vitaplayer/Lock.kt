@@ -302,7 +302,7 @@ fun LaunchPeel() {
                 // めくれた部分は、折り目で円筒のように丸く巻いてから、残ったページの上に折り返される (ページの裏側)
                 val peeled = clipRect(cl, ct, cw, ch, rr, cx, cy, nx, ny, a, keepFar = false)
                 if (peeled.size >= 3) {
-                    val roll = minOf(8.dp.toPx(), a / (Math.PI.toFloat() * 1.25f))   // 巻きの半径
+                    val roll = minOf(6.dp.toPx(), a / (Math.PI.toFloat() * 2.6f))   // 巻きの半径
                     val tx = -ny
                     val ty = nx
                     // 点 (u, v) → 画面。u は角から折り目の向き、v はそれに直交
@@ -310,6 +310,22 @@ fun LaunchPeel() {
                         val l = a - u                      // 折り目からの紙の長さ
                         val th = l / roll
                         return if (th < Math.PI.toFloat()) a - roll * kotlin.math.sin(th) else a + (l - roll * Math.PI.toFloat())
+                    }
+                    // めくれの下に落ちる影 (ページに浮いて見えるように)。先端側にずらして薄く重ねる
+                    run {
+                        val outline = peeled.map { p ->
+                            val u = (p.x - cx) * nx + (p.y - cy) * ny
+                            val v = (p.x - cx) * tx + (p.y - cy) * ty
+                            val x = mapX(u.coerceIn(0f, a))
+                            Offset(cx + x * nx + v * tx, cy + x * ny + v * ty)
+                        }
+                        if (remain.size >= 3) clipPath(cardPath) {
+                            clipPath(poly(remain)) {
+                                for ((k, al) in listOf(10f to 0.10f, 6f to 0.14f, 3f to 0.18f)) {
+                                    drawPath(poly(outline.map { Offset(it.x + nx * k * 0.7f - tx * 0f, it.y + ny * k * 0.7f + 2f * k * 0.15f) }), Color.Black.copy(alpha = al))
+                                }
+                            }
+                        }
                     }
                     val step = 3f
                     var l1 = 0f
@@ -328,7 +344,7 @@ fun LaunchPeel() {
                             }
                             val th = ((l1 + l2) / 2f) / roll
                             val b = if (th >= Math.PI.toFloat()) 0.97f else (0.90f - 0.42f * kotlin.math.cos(th)).coerceIn(0.50f, 1.0f)
-                            drawPath(poly(mapped), Color(0.84f * b, 0.84f * b, 0.87f * b))
+                            drawPath(poly(mapped), Color(0.93f * b, 0.93f * b, 0.95f * b))
                         }
                         l1 = l2
                     }
@@ -357,7 +373,7 @@ private fun clipRect2(pts: List<Offset>, cx: Float, cy: Float, nx: Float, ny: Fl
     return out
 }
 
-private const val IDLE_CURL = 0.095f   // めくり始める前の、角のめくれの大きさ (カードの幅に対する比率)
+private const val IDLE_CURL = 0.115f   // めくり始める前の、角のめくれの大きさ (カードの幅に対する比率)
 
 /** カードの中身: 用意したロゴの画像 (透過の白いロゴ) を真ん中に置く。 */
 @Composable
