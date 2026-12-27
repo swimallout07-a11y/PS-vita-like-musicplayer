@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VitaPlayer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vita_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- 起動直後の OS のスプラッシュ画面: アイコンは出さず、真っ黒にする (起動アニメーションの黒い画面へそのままつながる) -->
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+    </style>
+</resources>
