@@ -227,7 +227,7 @@ private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
-        VitaRoot(pc, resumeTick)
+        LaunchHost { VitaRoot(pc, resumeTick) }
     }
 }
 
@@ -922,7 +922,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             )
         }
       }
-        if (UiSettings.lockAnim) LaunchPeel(ready = rawSongs != null)
+        LaunchedEffect(rawSongs != null) { Launch.ready = rawSongs != null }
         // メニューの中から別のメニューを開いたとき、前の状態 (閉じかけ) を引き継がないよう、毎回作り直す
         dialogContent?.let { d -> key(d) { d { dialogContent = null } } }
         saving?.let { sv ->
