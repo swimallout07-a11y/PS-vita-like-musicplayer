@@ -26,20 +26,25 @@ jobs:
       - name: Restore fixed debug keystore
         run: base64 -d keystore/debug.keystore.b64 > app/debug.keystore
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Read version
+        id: ver
+        run: echo "v=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+
+      # デバッグ用ではなく、最適化された (debuggable ではない) 版をビルドする。署名は従来と同じ固定の鍵なので、そのまま上書き更新できる。
+      - name: Build release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk VitaPlayer-debug.apk
+        run: cp app/build/outputs/apk/release/app-release.apk VitaPlayer-ver${{ steps.ver.outputs.v }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaPlayer-debug
-          path: VitaPlayer-debug.apk
+          name: VitaPlayer
+          path: VitaPlayer-ver${{ steps.ver.outputs.v }}.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Build ${{ github.run_number }}
-          files: VitaPlayer-debug.apk
+          name: ver.${{ steps.ver.outputs.v }} (build ${{ github.run_number }})
+          files: VitaPlayer-ver${{ steps.ver.outputs.v }}.apk

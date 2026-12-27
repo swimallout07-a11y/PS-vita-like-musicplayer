@@ -33,6 +33,9 @@ object Updater {
     // 画面を移動してもダウンロードが続くように、画面とは別の場所で動かす
     private val scope = MainScope()
 
+    fun currentVersion(ctx: Context): String =
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+
     fun currentBuild(ctx: Context): Int =
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode.toInt()
 
@@ -61,7 +64,8 @@ object Updater {
                 apkUrl = apk.getString("browser_download_url")
                 apkSize = apk.getLong("size")
                 newBuild = if (build > cur) build else 0
-                message = if (build > cur) "新しいバージョン (ビルド $build) があります" else "最新版です"
+                val label = json.optString("name").ifBlank { "ビルド $build" }
+                message = if (build > cur) "新しいバージョン ($label) があります" else "最新版です"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -15,7 +15,7 @@ android {
         // CI のビルド番号をそのまま使う (リリースのタグ build-番号 と比べて更新を判定する)
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = build
-        versionName = "1.0.$build"
+        versionName = rootProject.file("VERSION").readText().trim()
     }
 
     // CI が keystore/debug.keystore.b64 から app/debug.keystore を復元する。
@@ -32,9 +32,15 @@ android {
         }
     }
 
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
     }

@@ -1458,11 +1458,14 @@ private fun ArtWithReflection(
         if (flip <= 0.001f || back == null || showBack) {
             // 傾いた面は、奥側を暗く・手前側を明るくして、板に厚みと奥行きがあるように見せる
             val neonCol = neonColor.takeIf { it.alpha > 0f }
-            val neonPulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
-                0.93f, 1f,
-                androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
-                label = "neonP",
-            )
+            // ネオンが出ていないカバーでは、脈打つアニメーションを回さない (省電力)
+            val neonPulseState = if (neon > 0.01f) {
+                androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
+                    0.93f, 1f,
+                    androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+                    label = "neonP",
+                )
+            } else remember { mutableFloatStateOf(1f) }
             var ang = tilt + spinY
             if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
             Art(
@@ -1477,7 +1480,7 @@ private fun ArtWithReflection(
                         for (i in layers downTo 1) {
                             val f = i / layers.toFloat()
                             val grow = reach * f
-                            val al = (0.50f * neon * neonPulse * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
+                            val al = (0.50f * neon * neonPulseState.value * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
                             drawRoundRect(
                                 color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - f).copy(alpha = al),
                                 topLeft = Offset(-grow, -grow),
@@ -1487,7 +1490,7 @@ private fun ArtWithReflection(
                             )
                         }
                         drawRoundRect(
-                            color = hot.copy(alpha = (0.9f * neon * neonPulse).coerceIn(0f, 1f)),
+                            color = hot.copy(alpha = (0.9f * neon * neonPulseState.value).coerceIn(0f, 1f)),
                             topLeft = Offset(-1.5f, -1.5f),
                             size = androidx.compose.ui.geometry.Size(sz + 3f, sz + 3f),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(sz * 0.02f),
@@ -1542,11 +1545,13 @@ private fun ArtWithReflection(
 @Composable
 private fun ReflectionLayer(bmp: Bitmap?, side: Dp, height: Dp, alpha: Float, modifier: Modifier, strength: Float = 0.5f, wave: Boolean = false) {
     if (alpha <= 0.005f) return
-    val waveT by androidx.compose.animation.core.rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, (2 * Math.PI).toFloat(),
-        androidx.compose.animation.core.infiniteRepeatable(tween(5200, easing = androidx.compose.animation.core.LinearEasing)),
-        label = "waveT",
-    )
+    val waveT = if (wave) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "wave").animateFloat(
+            0f, (2 * Math.PI).toFloat(),
+            androidx.compose.animation.core.infiniteRepeatable(tween(5200, easing = androidx.compose.animation.core.LinearEasing)),
+            label = "waveT",
+        ).value
+    } else 0f
     Canvas(
         modifier
             .size(width = side, height = height)
@@ -2868,7 +2873,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSwitch("再生画面でもこの画像を使う (オフならジャケット色の動く背景)", UiSettings.bgImgPlayer) { UiSettings.bgImgPlayer = it; UiSettings.save() }
                 }
                 "update" -> {
-                    Text("今のバージョン: ビルド ${Updater.currentBuild(sctx)}", color = Theme.ink, fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    Text("今のバージョン: ver.${Updater.currentVersion(sctx)} (ビルド ${Updater.currentBuild(sctx)})", color = Theme.ink, fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp))
                     val label = if (Updater.newBuild > 0) "ダウンロードしてインストール" else "更新を確認"
                     Text(
                         label, color = Theme.ink.copy(alpha = if (Updater.busy) 0.4f else 1f), fontSize = 15.sp,
@@ -2963,6 +2968,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSlider("ジャケット側の光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
                         UiSettings.glowSpread = it; UiSettings.save()
                     }
+                    SettingSwitch("なめらか優先 (60fps。オフで30fpsにして省電力)", UiSettings.smoothGlow) { UiSettings.smoothGlow = it; UiSettings.save() }
                     SettingSwitch("水面を波のシミュレーションで描く (Android 13以上。重い端末はオフ)", UiSettings.waterSim) { UiSettings.waterSim = it; UiSettings.save() }
                     SettingSlider("波の高さ", UiSettings.waveAmp, 0f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveAmp)}") {
                         UiSettings.waveAmp = it; UiSettings.save()
@@ -3404,11 +3410,14 @@ private fun CoverGlow(
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { n ->
-                if (last != 0L) {
+                // 省電力: 既定では約30fps で更新する (設定で60fpsにもできる)
+                val minStep = if (UiSettings.smoothGlow) 0L else 30_000_000L
+                if (last == 0L) { last = n }
+                else if (n - last >= minStep) {
                     time += (n - last) / 1e9f * UiSettings.glowSpeed
                     waveT += (n - last) / 1e9f * UiSettings.waveSpeed
+                    last = n
                 }
-                last = n
             }
         }
     }
