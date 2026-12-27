@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -382,7 +383,7 @@ private fun LaunchCardContent() {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.launch_logo),
             contentDescription = null,
-            modifier = Modifier.fillMaxWidth(CARD * 0.86f),
+            modifier = Modifier.width(288.dp),   // 起動直後の OS スプラッシュのロゴと同じ大きさ (切り替わりが分からないように)
         )
     }
 }

@@ -4,8 +4,8 @@
         <item name="android:windowBackground">@color/vita_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <!-- 起動直後の OS のスプラッシュ画面: アイコンは出さず、真っ黒にする (起動アニメーションの黒い画面へそのままつながる) -->
+        <!-- 起動直後の OS のスプラッシュ画面: 起動アニメーションのカードと同じロゴだけを、黒い背景の真ん中に出す (カードへそのままつながる) -->
         <item name="android:windowSplashScreenBackground">#000000</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_logo</item>
     </style>
 </resources>
