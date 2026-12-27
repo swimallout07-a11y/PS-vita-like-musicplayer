@@ -2697,11 +2697,49 @@ private fun SectionTitle(text: String) {
     HorizontalDivider(color = Theme.wash(0.25f))
 }
 
+/** 「名前 (説明)」の形の文字を、名前と説明に分ける。説明は i マークのポップアップに出す。 */
+private val InfoSplit = Regex("^(.*?)\\s*[（(](.+)[）)]\\s*$")
+private fun splitInfo(label: String): Pair<String, String?> =
+    InfoSplit.find(label)?.let { it.groupValues[1] to it.groupValues[2] } ?: (label to null)
+
 @Composable
-private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, onChange: (Float) -> Unit) {
+private fun InfoIcon(title: String, text: String) {
+    var open by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .padding(start = 8.dp)
+            .size(22.dp)
+            .clip(CircleShape)
+            .border(1.dp, Theme.ink.copy(alpha = 0.55f), CircleShape)
+            .clickable { open = true },
+        contentAlignment = Alignment.Center,
+    ) { Text("i", color = Theme.ink.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title, fontSize = 17.sp) },
+            text = { Text(text, fontSize = 15.sp) },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("閉じる") } },
+        )
+    }
+}
+
+/** 名前のあとに、説明がある場合だけ i マークを付ける。 */
+@Composable
+private fun LabelWithInfo(raw: String, modifier: Modifier = Modifier, info: String? = null) {
+    val (name, paren) = splitInfo(raw)
+    val tip = info ?: paren
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = Theme.ink, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
+        if (tip != null) InfoIcon(name, tip)
+    }
+}
+
+@Composable
+private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, info: String? = null, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Text(label, color = Theme.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            LabelWithInfo(label, Modifier.weight(1f), info)
             Spacer(Modifier.width(12.dp))
             Text(text, color = Theme.ink.copy(alpha = 0.8f), fontSize = 14.sp, maxLines = 1, softWrap = false)
         }
@@ -2715,9 +2753,9 @@ private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPoin
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingSwitch(label: String, checked: Boolean, info: String? = null, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Theme.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        LabelWithInfo(label, Modifier.weight(1f), info)
         Switch(
             checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = Theme.ink),
@@ -2746,6 +2784,14 @@ private fun SwatchRow(label: String, colors: List<Pair<String, Int>>, selected: 
 }
 
 @Composable
+private fun GroupHeader(text: String) {
+    Text(
+        text, color = Theme.ink.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+        modifier = Modifier.padding(top = 20.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
 private fun CategoryRow(title: String, sub: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp)) {
         Text(title + "  >", color = Theme.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
@@ -2768,7 +2814,13 @@ private fun ColorPickerBlock(title: String, color: Int, noneLabel: String, onCha
         FloatArray(3).also { android.graphics.Color.colorToHSV(if (color == 0) 0xFFA83DE0.toInt() else color, it) }
     }
     fun set(h: Float, s: Float, v: Float) = onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)))
-    Text(title, color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+    run {
+        val (nm, tip) = splitInfo(title)
+        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(nm, color = Theme.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (tip != null) InfoIcon(nm, tip)
+        }
+    }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -2803,8 +2855,8 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
         }
     }
     val titles = mapOf(
-        "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面",
-        "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "sleep" to "スリープタイマー", "library" to "ライブラリ",
+        "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
+        "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "neon" to "ネオン", "water" to "水面と波", "layout" to "ジャケットの配置", "sleep" to "スリープタイマー", "library" to "ライブラリ",
         "update" to "アップデート", "launch" to "起動アニメーション",
     )
     Column(Modifier.fillMaxSize()) {
@@ -2819,15 +2871,23 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
         ) {
             when (section) {
                 null -> {
-                    CategoryRow("テーマカラー", "メインカラーを選ぶとグラデーションを自動で作ります") { onOpen("theme", "テーマカラー") }
-                    CategoryRow("背景画像", "好きな画像を背景に。ぼかし・明るさなど", ) { onOpen("bgimage", "背景画像") }
-                    CategoryRow("ガラスの質感", "ボタンの透明度・屈折・反射・色") { onOpen("glass", "ガラスの質感") }
-                    CategoryRow("再生画面", "ジャケットの大きさ・位置・操作の細かい設定") { onOpen("player", "再生画面") }
-                    CategoryRow("ジャケットの光", "最小化したジャケットから漏れる光 (水面の光だまりなど)") { onOpen("lamp", "ジャケットの光") }
+                    GroupHeader("見た目")
+                    CategoryRow("テーマカラー", "メインカラー・背景の色") { onOpen("theme", "テーマカラー") }
+                    CategoryRow("背景画像", "好きな画像を背景に") { onOpen("bgimage", "背景画像") }
+                    CategoryRow("ガラスの質感", "ボタンの透明度・屈折・色") { onOpen("glass", "ガラスの質感") }
+                    GroupHeader("再生画面")
+                    CategoryRow("再生画面の動作", "画面の点灯・曲送りなど") { onOpen("player", "再生画面の動作") }
+                    CategoryRow("ジャケットの配置", "大きさ・位置・角度・奥行き") { onOpen("layout", "ジャケットの配置") }
                     CategoryRow("再生画面の背景", "ジャケットの色が動く背景") { onOpen("playerbg", "再生画面の背景") }
+                    GroupHeader("最小化したジャケットの演出")
+                    CategoryRow("ジャケットの光", "再生中の発光・停止中の明るさ") { onOpen("lamp", "ジャケットの光") }
+                    CategoryRow("ネオン", "ジャケットのふちの発光") { onOpen("neon", "ネオン") }
+                    CategoryRow("水面と波", "海のような水面・波・映り込み") { onOpen("water", "水面と波") }
+                    GroupHeader("ライブラリ・便利機能")
+                    CategoryRow("ライブラリ", "外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
-                    CategoryRow("ライブラリ", "ライブラリから外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
-                    CategoryRow("起動アニメーション", "起動時のめくるロック画面") { onOpen("launch", "起動アニメーション") }
+                    GroupHeader("アプリ")
+                    CategoryRow("起動アニメーション", "起動時のめくる画面") { onOpen("launch", "起動アニメーション") }
                     CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
                 }
                 "theme" -> {
@@ -2937,6 +2997,9 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
                 UiSettings.fling = it; UiSettings.save()
             }
+                }
+                "layout" -> {
+            SectionTitle("ジャケットの配置")
             SettingSlider("正面のジャケットの大きさ", UiSettings.frontSize, 0.7f..1.5f, String.format(Locale.US, "x%.2f", UiSettings.frontSize)) {
                 UiSettings.frontSize = it; UiSettings.save()
             }
@@ -2958,18 +3021,36 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             SettingSlider("最小化したジャケットの角度 (Y軸まわり・マイナスで逆向き)", UiSettings.thumbAngle, -45f..45f, "${UiSettings.thumbAngle.roundToInt()}°") {
                 UiSettings.thumbAngle = it; UiSettings.save()
             }
-
                 }
                 "lamp" -> {
                     SettingSwitch("再生中、最小化したジャケットから光を漏らす", UiSettings.glowLeak) { UiSettings.glowLeak = it; UiSettings.save() }
-                    SettingSlider("ジャケット側の光の強さ", UiSettings.glowLeakStrength, 0.2f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%") {
+                    SettingSlider("光の強さ", UiSettings.glowLeakStrength, 0.2f..2f, "${(UiSettings.glowLeakStrength * 100).roundToInt()}%", info = "ジャケットの周りに漏れる光の強さです。波のシミュレーションがオンのときは、ジャケット自身が光るので、この光は出ません。") {
                         UiSettings.glowLeakStrength = it; UiSettings.save()
                     }
-                    SettingSlider("ジャケット側の光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
+                    SettingSlider("光の広がり", UiSettings.glowSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpread)}") {
                         UiSettings.glowSpread = it; UiSettings.save()
                     }
+                    SettingSlider("停止中の明るさ (0%で完全に消灯)", UiSettings.glowOff, 0f..0.5f, "${(UiSettings.glowOff * 100).roundToInt()}%") {
+                        UiSettings.glowOff = it; UiSettings.save()
+                    }
+                    SettingSlider("揺れの速さ", UiSettings.glowSpeed, 0.2f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpeed)}") {
+                        UiSettings.glowSpeed = it; UiSettings.save()
+                    }
                     SettingSwitch("なめらか優先 (60fps。オフで30fpsにして省電力)", UiSettings.smoothGlow) { UiSettings.smoothGlow = it; UiSettings.save() }
-                    SettingSwitch("水面を波のシミュレーションで描く (Android 13以上。重い端末はオフ)", UiSettings.waterSim) { UiSettings.waterSim = it; UiSettings.save() }
+                }
+                "neon" -> {
+                    SettingSwitch("再生中、ジャケットのふちをネオンのように光らせる", UiSettings.neon) { UiSettings.neon = it; UiSettings.save() }
+                    SettingSlider("ネオンの強さ", UiSettings.neonStrength, 0.2f..2f, "${(UiSettings.neonStrength * 100).roundToInt()}%") {
+                        UiSettings.neonStrength = it; UiSettings.save()
+                    }
+                    SettingSlider("ネオンの広がり", UiSettings.neonSpread, 0.3f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.neonSpread)}") {
+                        UiSettings.neonSpread = it; UiSettings.save()
+                    }
+                }
+                "water" -> {
+                    SettingSwitch("水面を描く (ウユニ塩湖風の光だまりと映り込み)", UiSettings.glowFloor) { UiSettings.glowFloor = it; UiSettings.save() }
+                    SettingSwitch("波のシミュレーションで描く (Android 13以上。重い端末はオフ)", UiSettings.waterSim) { UiSettings.waterSim = it; UiSettings.save() }
+                    SectionTitle("波")
                     SettingSlider("波の高さ", UiSettings.waveAmp, 0f..3f, "x${String.format(Locale.US, "%.1f", UiSettings.waveAmp)}") {
                         UiSettings.waveAmp = it; UiSettings.save()
                     }
@@ -2979,26 +3060,13 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     SettingSlider("波の細かさ (大きいほど細かい)", UiSettings.waveScale, 0.4f..10f, "x${String.format(Locale.US, "%.1f", UiSettings.waveScale)}") {
                         UiSettings.waveScale = it; UiSettings.save()
                     }
-                    SettingSlider("反射した地面側の光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
+                    SectionTitle("反射した地面側の光")
+                    SettingSlider("光の強さ", UiSettings.floorStrength, 0.2f..2f, "${(UiSettings.floorStrength * 100).roundToInt()}%") {
                         UiSettings.floorStrength = it; UiSettings.save()
                     }
-                    SettingSlider("反射した地面側の光の広がり", UiSettings.floorSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.floorSpread)}") {
+                    SettingSlider("光の広がり", UiSettings.floorSpread, 0.5f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.floorSpread)}") {
                         UiSettings.floorSpread = it; UiSettings.save()
                     }
-                    SettingSlider("停止中の明るさ (0%で完全に消灯)", UiSettings.glowOff, 0f..0.5f, "${(UiSettings.glowOff * 100).roundToInt()}%") {
-                        UiSettings.glowOff = it; UiSettings.save()
-                    }
-                    SettingSwitch("再生中、ジャケットのふちをネオンのように光らせる", UiSettings.neon) { UiSettings.neon = it; UiSettings.save() }
-                    SettingSlider("ネオンの強さ", UiSettings.neonStrength, 0.2f..2f, "${(UiSettings.neonStrength * 100).roundToInt()}%") {
-                        UiSettings.neonStrength = it; UiSettings.save()
-                    }
-                    SettingSlider("ネオンの広がり", UiSettings.neonSpread, 0.3f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.neonSpread)}") {
-                        UiSettings.neonSpread = it; UiSettings.save()
-                    }
-                    SettingSlider("揺れの速さ", UiSettings.glowSpeed, 0.2f..2.5f, "x${String.format(Locale.US, "%.1f", UiSettings.glowSpeed)}") {
-                        UiSettings.glowSpeed = it; UiSettings.save()
-                    }
-                    SettingSwitch("水面の光だまりと映り込み (ウユニ塩湖風)", UiSettings.glowFloor) { UiSettings.glowFloor = it; UiSettings.save() }
                 }
                 "playerbg" -> {
             SectionTitle("再生画面の背景")
@@ -3013,7 +3081,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 }
                 "launch" -> {
                     SettingSwitch("起動時に、右上からめくるロック画面を出す", UiSettings.lockAnim) { UiSettings.lockAnim = it; UiSettings.save() }
-                    SettingSlider("自動でめくれるまでの最短時間 (準備が遅いときはそれ以上かかる)", UiSettings.lockWait, 0f..5f, "${String.format(Locale.US, "%.1f", UiSettings.lockWait)}秒") {
+                    SettingSlider("自動でめくれるまでの最短時間 (準備が遅いときは、それ以上かかります)", UiSettings.lockWait, 0f..5f, "${String.format(Locale.US, "%.1f", UiSettings.lockWait)}秒") {
                         UiSettings.lockWait = it; UiSettings.save()
                     }
                     Text("隠し機能: めくれる前に画面を5回タップすると、自動でめくれなくなり、右上の角をつまんで自分でめくれます。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))

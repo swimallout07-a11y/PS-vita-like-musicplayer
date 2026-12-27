@@ -3,6 +3,9 @@ package com.swimallout.vitaplayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -118,12 +121,18 @@ fun LaunchPeel() {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val readyNow by rememberUpdatedState(Launch.ready)
+    var dragging by remember { mutableStateOf(false) }
+    // 最初から、右上の角が小さくぺらぺらと揺れている (Vita のロック画面と同じ)
+    val flutter by rememberInfiniteTransition(label = "flutter").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "flutterT",
+    )
 
     fun finish() {
         if (started) return
         started = true
         scope.launch {
             peel.stop()
+            if (!dragging) peel.snapTo(0.06f + 0.035f * flutter)
             peel.animateTo(1f, tween(if (manual) 520 else 900, easing = CubicBezierEasing(0.5f, 0f, 0.85f, 0.6f)))
             // めくれたあと、中身が全画面へ広がる
             val a = Animatable(0f)
@@ -160,15 +169,17 @@ fun LaunchPeel() {
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
                         grabbed = manual && !started && o.x > w * 0.5f && o.y < h * 0.45f
+                        dragging = grabbed
                     },
                     onDragEnd = {
                         if (grabbed) {
                             grabbed = false
-                            if (peel.value > 0.28f) finish() else scope.launch { peel.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) }
+                            dragging = false
+                            if (peel.value > 0.28f) finish() else scope.launch { peel.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)); dragging = false }
                         }
                     },
                     onDragCancel = {
-                        if (grabbed) { grabbed = false; scope.launch { peel.animateTo(0f) } }
+                        if (grabbed) { grabbed = false; dragging = false; scope.launch { peel.animateTo(0f) } }
                     },
                 ) { change, _ ->
                     if (!grabbed) return@detectDragGestures
@@ -200,8 +211,10 @@ fun LaunchPeel() {
                 val ny = ch / diag
                 val cx = cl + cw
                 val cy = ct
-                val s = peel.value * diag * 1.02f
-                if (Launch.expand > 0f || peel.value >= 1f) return@drawWithContent   // めくり終わったあとは何も描かない
+                // めくり始める前は、角が小さくぺらぺら揺れる。つまんでいる間・めくっている間は、その動きに従う
+                val pv = if (started || dragging || peel.value > 0.02f) peel.value else 0.06f + 0.035f * flutter
+                val s = pv * diag * 1.02f
+                if (Launch.expand > 0f || pv >= 1f) return@drawWithContent   // めくり終わったあとは何も描かない
 
                 val cardPath = Path().apply { addRoundRect(RoundRect(cl, ct, cl + cw, ct + ch, CornerRadius(rr))) }
                 val remain = clipRect(cl, ct, cw, ch, cx, cy, nx, ny, s, keepFar = true)
