@@ -23,6 +23,21 @@ object UsbDac {
     /** いま直結で出力しているときの説明 (例: 44100Hz / 16bit)。していなければ空。 */
     var activeDesc by mutableStateOf("")
         private set
+    @Volatile var activeHandle: Long = 0L
+
+    /** 直結で機器を確保 / 返したときに呼ぶ (自動停止の切り替え用)。メインスレッドで動く。 */
+    var onClaimChanged: ((Boolean) -> Unit)? = null
+    /** 機器が外れたなど、通信が切れたときに呼ぶ (再生を止める用)。 */
+    var onLost: (() -> Unit)? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    fun notifyClaim(on: Boolean) { main.post { onClaimChanged?.invoke(on) } }
+    fun notifyLost() { main.post { onLost?.invoke() } }
+
+    /** いまの状態 (診断用): 速度, 1秒あたりのパケット数, 乱れ, 誤り など */
+    fun diag(h: Long): String = try {
+        val v = UsbNative.nStats(h)
+        "速度${v[0]} ${v[1]}pps 音切れ${v[3]} 転送誤り${v[4]}(${v[5]}) errno${v[6]}"
+    } catch (_: Throwable) { "" }
 
     private const val ACTION_PERMISSION = "com.swimallout.vitaplayer.USB_PERMISSION"
 
@@ -161,6 +176,8 @@ object UsbDac {
     ) {
         fun close() {
             activeDesc = ""
+            activeHandle = 0L
+            notifyClaim(false)
             try { UsbNative.nClose(handle) } catch (_: Throwable) {}
             try { zero?.let { conn.setInterface(it) } } catch (_: Throwable) {}
             try { conn.releaseInterface(intf) } catch (_: Throwable) {}
@@ -218,6 +235,8 @@ object UsbDac {
                 val desc = "$name: 直結で出力中 (${rate}Hz / ${a.bitRes}bit)"
                 status = desc
                 activeDesc = "${rate}Hz / ${a.bitRes}bit"
+                activeHandle = h
+                notifyClaim(true)
                 val zero = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == 0 }
                 return Out(conn, intf, zero, acIntf, h, a.subslot, a.bitRes, rate, 2, desc)
             }

@@ -35,6 +35,9 @@ struct Ctx {
     long long completed = 0;
     unsigned long epoch = 0;
     double acc = 0;
+    int speed = 0;
+    long long underrun = 0, isoErr = 0, reaped = 0;
+    int firstIsoStatus = 0, lastErrno = 0;
     pthread_t th;
     bool threadStarted = false;
 };
@@ -60,7 +63,10 @@ static void fillUrb(Ctx* c, UrbSlot& s) {
             c->count -= take;
             real += k;
         }
-        if (take < bytes) memset(s.buf + off + take, 0, bytes - take);
+        if (take < bytes) {
+            memset(s.buf + off + take, 0, bytes - take);
+            if (!c->paused) c->underrun += (bytes - take) / c->frameBytes;
+        }
         s.u->iso_frame_desc[p].length = bytes;
         s.u->iso_frame_desc[p].actual_length = 0;
         s.u->iso_frame_desc[p].status = 0;
@@ -92,6 +98,7 @@ static void* worker(void* arg) {
             if (errno == EAGAIN) { usleep(1000); continue; }
             LOGE("reap failed errno=%d", errno);
             std::lock_guard<std::mutex> lk(c->m);
+            c->lastErrno = errno;
             c->dead = true;
             break;
         }
@@ -104,6 +111,11 @@ static void* worker(void* arg) {
         {
             std::lock_guard<std::mutex> lk(c->m);
             if (s->epoch == c->epoch) c->completed += s->realFrames;
+            c->reaped++;
+            for (int p = 0; p < c->pktPerUrb; p++) {
+                int st = s->u->iso_frame_desc[p].status;
+                if (st != 0) { c->isoErr++; if (c->firstIsoStatus == 0) c->firstIsoStatus = st; }
+            }
             run = c->running;
         }
         if (!run) continue;
@@ -112,6 +124,7 @@ static void* worker(void* arg) {
         else {
             LOGE("resubmit failed errno=%d", errno);
             std::lock_guard<std::mutex> lk(c->m);
+            c->lastErrno = errno;
             c->dead = true;
         }
     }
@@ -125,13 +138,15 @@ JNIEXPORT jlong JNICALL Java_com_swimallout_vitaplayer_UsbNative_nOpen(
     Ctx* c = new Ctx();
     c->fd = fd; c->ep = ep; c->rate = rate; c->frameBytes = frameBytes; c->maxPacket = maxPacket;
     int speed = ioctl(fd, USBDEVFS_GET_SPEED, 0);
-    int base = (speed >= 3) ? 8000 : 1000;
+    c->speed = speed;
+    // 速度が分からないときは、高速 (UAC2 は高速以上) とみなす
+    int base = (speed < 0 || speed >= 3) ? 8000 : 1000;
     int iv = interval < 1 ? 1 : (interval > 16 ? 16 : interval);
     c->pps = base >> (iv - 1);
     if (c->pps < 1) c->pps = 1;
     // 1 つの URB で約 4ms 分
     c->pktPerUrb = c->pps / 250; if (c->pktPerUrb < 1) c->pktPerUrb = 1; if (c->pktPerUrb > 64) c->pktPerUrb = 64;
-    c->nUrb = 8;
+    c->nUrb = 16;
     size_t ringBytes = (size_t)((long long)rate * ringMs / 1000) * frameBytes;
     c->ring.assign(ringBytes, 0);
     c->slots.resize(c->nUrb);
@@ -197,6 +212,14 @@ JNIEXPORT jlong JNICALL Java_com_swimallout_vitaplayer_UsbNative_nPlayed(JNIEnv*
 JNIEXPORT jboolean JNICALL Java_com_swimallout_vitaplayer_UsbNative_nDead(JNIEnv*, jobject, jlong h) {
     Ctx* c = (Ctx*)h; std::lock_guard<std::mutex> lk(c->m); return c->dead;
 }
+JNIEXPORT jlongArray JNICALL Java_com_swimallout_vitaplayer_UsbNative_nStats(JNIEnv* env, jobject, jlong h) {
+    Ctx* c = (Ctx*)h; std::lock_guard<std::mutex> lk(c->m);
+    jlong v[8] = { c->speed, c->pps, c->pktPerUrb, c->underrun, c->isoErr, c->firstIsoStatus, c->lastErrno, c->reaped };
+    jlongArray r = env->NewLongArray(8);
+    env->SetLongArrayRegion(r, 0, 8, v);
+    return r;
+}
+
 JNIEXPORT void JNICALL Java_com_swimallout_vitaplayer_UsbNative_nClose(JNIEnv*, jobject, jlong h) {
     Ctx* c = (Ctx*)h;
     { std::lock_guard<std::mutex> lk(c->m); c->running = false; }

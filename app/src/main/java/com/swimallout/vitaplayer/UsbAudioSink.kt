@@ -99,8 +99,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     }
 
     override fun play() {
-        if (!usb) { super.play(); return }
         playing = true
+        if (!usb) { super.play(); return }
         handler.removeCallbacks(idleClose)
         if (ensureOpen()) UsbNative.nPaused(out!!.handle, false)
     }
@@ -143,9 +143,17 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (!usb) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         val f = inFormat!!
-        if (!ensureOpen() || UsbNative.nDead(out!!.handle)) {
+        if (!ensureOpen()) {
             closeOut()
             throw AudioSink.WriteException(PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED, f, true)
+        }
+        if (UsbNative.nDead(out!!.handle)) {
+            // 通信が切れた (機器が外れたなど)。スピーカーから急に鳴らないよう、再生を止める
+            val d = UsbDac.diag(out!!.handle)
+            closeOut()
+            UsbDac.postStatus("USB 機器との通信が切れました ($d)")
+            UsbDac.notifyLost()
+            return false
         }
         val o = out!!
         inputEnded = false

@@ -18,5 +18,6 @@ object UsbNative {
     external fun nFlush(h: Long)
     external fun nPlayed(h: Long): Long
     external fun nDead(h: Long): Boolean
+    external fun nStats(h: Long): LongArray
     external fun nClose(h: Long)
 }

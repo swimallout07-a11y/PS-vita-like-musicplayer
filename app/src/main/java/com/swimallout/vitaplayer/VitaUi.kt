@@ -250,8 +250,16 @@ private fun OutputLabel(modifier: Modifier) {
         am.registerAudioDeviceCallback(cb, null)
         onDispose { am.unregisterAudioDeviceCallback(cb) }
     }
+    var diag by remember { mutableStateOf("") }
+    LaunchedEffect(UsbDac.activeDesc) {
+        while (UsbDac.activeDesc.isNotEmpty()) {
+            diag = UsbDac.diag(UsbDac.activeHandle)
+            kotlinx.coroutines.delay(1000)
+        }
+        diag = ""
+    }
     val text = when {
-        UsbDac.activeDesc.isNotEmpty() -> "USB直結  ${UsbDac.activeDesc}"
+        UsbDac.activeDesc.isNotEmpty() -> "USB直結  ${UsbDac.activeDesc}\n$diag"
         UiSettings.bitPerfect && BitPerfect.status.contains("出力中") ->
             "USB ビットパーフェクト  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
         UiSettings.usbDirect && UsbDac.status.isNotEmpty() -> "$route\n直結できていません: ${UsbDac.status}"

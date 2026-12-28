@@ -68,6 +68,9 @@ class PlaybackService : MediaSessionService() {
             }
         })
         BitPerfect.watchDevices(this)
+        // 直結のあいだは、機器を確保した瞬間に Android が「イヤホンが抜けた」と判断して止めてしまうので、その自動停止を切る
+        UsbDac.onClaimChanged = { claimed -> player.setHandleAudioBecomingNoisy(!claimed) }
+        UsbDac.onLost = { player.pause() }
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
