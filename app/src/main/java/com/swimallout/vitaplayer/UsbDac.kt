@@ -24,6 +24,7 @@ object UsbDac {
     var activeDesc by mutableStateOf("")
         private set
     @Volatile var activeHandle: Long = 0L
+    @Volatile var activeInfo: String = ""
 
     /** 直結で機器を確保 / 返したときに呼ぶ (自動停止の切り替え用)。メインスレッドで動く。 */
     var onClaimChanged: ((Boolean) -> Unit)? = null
@@ -36,7 +37,7 @@ object UsbDac {
     /** いまの状態 (診断用): 速度, 1秒あたりのパケット数, 乱れ, 誤り など */
     fun diag(h: Long): String = try {
         val v = UsbNative.nStats(h)
-        "速度${v[0]} ${v[1]}pps 音切れ${v[3]} 転送誤り${v[4]}(${v[5]}) errno${v[6]}"
+        "速度${v[0]} ${v[1]}pps 音切れ${v[3]} 転送誤り${v[4]}(${v[5]}) errno${v[6]}\n$activeInfo"
     } catch (_: Throwable) { "" }
 
     private const val ACTION_PERMISSION = "com.swimallout.vitaplayer.USB_PERMISSION"
@@ -44,13 +45,16 @@ object UsbDac {
     class Alt(
         val ifNum: Int, val alt: Int, val channels: Int, val subslot: Int, val bitRes: Int,
         val rates: List<Int>, val rangeMin: Int, val rangeMax: Int,
-        val epAddr: Int, val maxPacket: Int, val interval: Int, val uac2: Boolean,
+        val epAddr: Int, val maxPacket: Int, val interval: Int, val uac2: Boolean, val termLink: Int = -1,
     ) {
         fun supportsRate(r: Int): Boolean =
             if (rates.isNotEmpty()) r in rates else if (rangeMax > 0) r in rangeMin..rangeMax else true // UAC2 は設定してみて確かめる
     }
 
-    class Parsed(val alts: List<Alt>, val acIf: Int, val clockId: Int, val uac2: Boolean)
+    class Parsed(
+        val alts: List<Alt>, val acIf: Int, val clockId: Int, val uac2: Boolean,
+        val inTermClock: Map<Int, Int> = emptyMap(), val selectors: Map<Int, List<Int>> = emptyMap(), val sources: List<Int> = emptyList(),
+    )
 
     fun findDevice(ctx: Context): UsbDevice? {
         val um = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -108,11 +112,13 @@ object UsbDac {
         // 作りかけの alt
         var ch = 0; var subslot = 0; var bitRes = 0
         var rates = ArrayList<Int>(); var rMin = 0; var rMax = 0
-        var ep = -1; var mps = 0; var iv = 1; var havePcm = true
+        var ep = -1; var mps = 0; var iv = 1; var havePcm = true; var tl = -1
+        val inTermClock = HashMap<Int, Int>(); val selectors = HashMap<Int, List<Int>>(); val sources = ArrayList<Int>()
         fun flush() {
             if (curSub == 2 && curAlt > 0 && ep >= 0 && subslot > 0 && ch > 0 && havePcm) {
-                alts += Alt(curIf, curAlt, ch, subslot, bitRes, rates.toList(), rMin, rMax, ep, mps, iv, uac2)
+                alts += Alt(curIf, curAlt, ch, subslot, bitRes, rates.toList(), rMin, rMax, ep, mps, iv, uac2, tl)
             }
+            tl = -1
             ch = 0; subslot = 0; bitRes = 0; rates = ArrayList(); rMin = 0; rMax = 0; ep = -1; mps = 0; iv = 1; havePcm = true
         }
         fun u8(k: Int) = raw[k].toInt() and 0xFF
@@ -132,9 +138,15 @@ object UsbDac {
                     val st = u8(i + 2)
                     if (curSub == 1) {
                         if (st == 1 && len >= 5) uac2 = (u8(i + 3) or (u8(i + 4) shl 8)) >= 0x0200
-                        if (st == 0x0A && clockId < 0) clockId = u8(i + 3)
+                        if (st == 0x0A) { sources += u8(i + 3); if (clockId < 0) clockId = u8(i + 3) }
+                        if (st == 0x02 && uac2 && len >= 8) inTermClock[u8(i + 3)] = u8(i + 7)
+                        if (st == 0x0B && uac2 && len >= 6) {
+                            val n = u8(i + 4)
+                            selectors[u8(i + 3)] = (0 until n).mapNotNull { k -> if (i + 5 + k < raw.size) u8(i + 5 + k) else null }
+                        }
                     } else if (curSub == 2) {
                         if (st == 1) {
+                            tl = u8(i + 3)
                             if (uac2) { if (len >= 11) { ch = u8(i + 10); havePcm = (u8(i + 6) and 1) != 0 } }
                             else { if (len >= 7) havePcm = (u8(i + 5) or (u8(i + 6) shl 8)) == 1 }
                         } else if (st == 2) {
@@ -166,7 +178,7 @@ object UsbDac {
             i += len
         }
         flush()
-        return Parsed(alts, acIf, clockId, uac2)
+        return Parsed(alts, acIf, clockId, uac2, inTermClock, selectors, sources)
     }
 
     /** 開いて、曲の形式に合う設定で出力する準備をする。使えないときは null。 */
@@ -201,6 +213,7 @@ object UsbDac {
             val ordered = cands.sortedWith(compareBy({ if (it.bitRes == wantBits) 0 else if (it.bitRes > wantBits) 1 else 2 }, { kotlin.math.abs(it.bitRes - wantBits) }))
             var last = ""
             var acIntf: UsbInterface? = null
+            var curRate = 0; var clockUsed = -1
             for (a in ordered) {
                 val intf = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == a.alt } ?: continue
                 // 先にサンプリングレートを設定する (UAC2)
@@ -212,15 +225,27 @@ object UsbDac {
                         if (ai != null && conn.claimInterface(ai, true)) acIntf = ai
                     }
                     val data = byteArrayOf(rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte(), (rate shr 24).toByte())
-                    val wIndex = (parsed.clockId shl 8) or parsed.acIf
+                    // この入力端子が使うクロック (切り替えがあるときは、いま選ばれているもの)
+                    var clk = parsed.inTermClock[a.termLink] ?: parsed.clockId
+                    val sel = parsed.selectors[clk]
+                    if (sel != null && sel.isNotEmpty()) {
+                        val pin = ByteArray(1)
+                        if (conn.controlTransfer(0xA1, 0x01, 0x0100, (clk shl 8) or parsed.acIf, pin, 1, 1000) == 1) {
+                            val k = (pin[0].toInt() and 0xFF) - 1
+                            if (k in sel.indices) clk = sel[k]
+                        } else clk = sel[0]
+                    }
+                    val wIndex = (clk shl 8) or parsed.acIf
                     val r = conn.controlTransfer(0x21, 0x01, 0x0100, wIndex, data, 4, 1000)
                     if (r < 0) { last = "レートを設定できません"; continue }
                     val got = ByteArray(4)
                     val g = conn.controlTransfer(0xA1, 0x01, 0x0100, wIndex, got, 4, 1000)
                     if (g == 4) {
                         val cur = (got[0].toInt() and 0xFF) or ((got[1].toInt() and 0xFF) shl 8) or ((got[2].toInt() and 0xFF) shl 16) or ((got[3].toInt() and 0xFF) shl 24)
-                        if (cur != rate) { last = "${rate}Hz に対応していません"; continue }
-                    }
+                        curRate = cur
+                        if (cur != rate) { last = "${rate}Hz に対応していません (機器は ${cur}Hz のまま)"; continue }
+                    } else curRate = -1
+                    clockUsed = clk
                 }
                 if (!conn.claimInterface(intf, true)) { last = "インターフェースを確保できません"; continue }
                 if (!conn.setInterface(intf)) { conn.releaseInterface(intf); last = "設定を切り替えられません"; continue }
@@ -235,6 +260,7 @@ object UsbDac {
                 val desc = "$name: 直結で出力中 (${rate}Hz / ${a.bitRes}bit)"
                 status = desc
                 activeDesc = "${rate}Hz / ${a.bitRes}bit"
+                activeInfo = "alt${a.alt} スロット${a.subslot}B/${a.bitRes}bit 最大${a.maxPacket}B 間隔${a.interval} クロック${clockUsed} 機器のレート${if (curRate > 0) curRate.toString() else "不明"} 端子${a.termLink} UAC${if (a.uac2) 2 else 1}"
                 activeHandle = h
                 notifyClaim(true)
                 val zero = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == 0 }
