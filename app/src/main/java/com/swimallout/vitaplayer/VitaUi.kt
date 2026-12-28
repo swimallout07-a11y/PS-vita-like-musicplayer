@@ -342,7 +342,7 @@ private fun VolumeBar(modifier: Modifier = Modifier) {
         )
     } else Modifier.glass(30.dp, pressed)
     Row(
-        modifier.then(glassMod).padding(horizontal = 18.dp, vertical = 6.dp),
+        modifier.then(glassMod).padding(horizontal = 16.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -352,7 +352,7 @@ private fun VolumeBar(modifier: Modifier = Modifier) {
         )
         Box(
             Modifier
-                .width(190.dp).height(40.dp)
+                .width(190.dp).height(30.dp)
                 .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
                 .pointerInput(Unit) {
                     awaitEachGesture {
