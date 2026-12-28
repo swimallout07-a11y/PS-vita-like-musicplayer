@@ -105,6 +105,7 @@ object MusicRepository {
             if (android.os.Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.GENRE else null,
             MediaStore.Audio.Media.DATE_MODIFIED,
             if (hasAA) MediaStore.Audio.Media.ALBUM_ARTIST else null,
+            if (android.os.Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.DISC_NUMBER else null,
         ).toTypedArray()
         val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR " +
             "(${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 " +
@@ -123,6 +124,7 @@ object MusicRepository {
             val iRel = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
             val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
             val iAA = if (hasAA) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
+            val iDisc = if (android.os.Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 fun clean(s: String?): String =
@@ -135,7 +137,9 @@ object MusicRepository {
                     albumId = c.getLong(iAlbumId),
                     durationMs = c.getLong(iDuration),
                     trackNo = c.getInt(iTrack) % 1000,
-                    discNo = c.getInt(iTrack) / 1000,
+                    // ディスク番号: タグの DISCNUMBER ("1" や "1/2") を優先。なければトラック番号の 1000 の位 (1001 = ディスク1の1曲目)
+                    discNo = (if (iDisc >= 0) c.getString(iDisc)?.trim()?.substringBefore('/')?.toIntOrNull() else null)
+                        ?.takeIf { it > 0 } ?: (c.getInt(iTrack) / 1000),
                     year = c.getInt(iYear),
                     genre = if (iGenre >= 0) c.getString(iGenre).orEmpty() else "",
                     uri = ContentUris.withAppendedId(collection, id),
@@ -172,17 +176,19 @@ class Library(val songs: List<Song>) {
         }
     ) { it.sortKey }
 
-    fun albumsOf(artist: String): List<AlbumItem> {
-        val ids = songs.filter { it.group == artist }.map { it.albumId }.toSet()
+    /** byTrack = true のときは、アルバムアーティストではなく、曲ごとのアーティストで探す。 */
+    fun albumsOf(artist: String, byTrack: Boolean = false): List<AlbumItem> {
+        val ids = songs.filter { (if (byTrack) it.artist else it.group) == artist }.map { it.albumId }.toSet()
         return albums.filter { it.albumId in ids }
     }
 
-    fun songsOf(artist: String?, albumId: Long?): List<Song> {
+    fun songsOf(artist: String?, albumId: Long?, byTrack: Boolean = false): List<Song> {
         val base = songs.filter {
-            (artist == null || it.group == artist) && (albumId == null || it.albumId == albumId)
+            (artist == null || (if (byTrack) it.artist else it.group) == artist) && (albumId == null || it.albumId == albumId)
         }
         return if (albumId != null) {
-            base.sortedWith(compareBy({ it.trackNo }, { it.title }))
+            // ディスク番号 → トラック番号 の順
+            base.sortedWith(compareBy({ it.discNo }, { it.trackNo }, { it.title }))
         } else {
             Gojuon.sorted(base) { it.sortTitle.ifBlank { it.title } }
         }

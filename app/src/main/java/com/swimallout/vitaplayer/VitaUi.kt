@@ -218,8 +218,8 @@ private val Lime = Color(0xFFC6F05A)
 sealed interface Screen {
     data object Menu : Screen
     data object Artists : Screen
-    data class Albums(val artist: String?, val title: String) : Screen
-    data class Songs(val artist: String?, val albumId: Long?, val title: String) : Screen
+    data class Albums(val artist: String?, val title: String, val byTrack: Boolean = false) : Screen
+    data class Songs(val artist: String?, val albumId: Long?, val title: String, val byTrack: Boolean = false) : Screen
     data object Player : Screen
     data object Equalizer : Screen
     data object Settings : Screen
@@ -616,10 +616,30 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             "タグを編集" to { push(Screen.TagEdit(listOf(song.id), song.title)) },
         )
     )
+    /**
+     * 曲のアーティストを選ぶ。アルバムアーティストと曲のアーティストが違うときだけ、どちらにするか聞く。
+     * 結果は (名前, 曲ごとのアーティストで探すか) で返す。
+     */
+    fun pickArtist(song: Song, onPicked: (String, Boolean) -> Unit) {
+        val aa = song.albumArtist
+        if (aa.isBlank() || aa == song.artist) {
+            onPicked(song.group, false)
+        } else {
+            showMenu(
+                listOf<Pair<String, () -> Unit>>(
+                    "アルバムアーティスト: $aa" to { onPicked(aa, false) },
+                    "楽曲のアーティスト: ${song.artist}" to { onPicked(song.artist, true) },
+                )
+            )
+        }
+    }
+    fun openArtist(song: Song) = pickArtist(song) { name, byTrack -> push(Screen.Albums(name, name, byTrack)) }
     fun showSong(song: Song) = showMenu(
         listOf<Pair<String, () -> Unit>>(
             "次に再生" to { playNextToast(listOf(song)) },
             "プレイリストに追加" to { addToPlaylist(listOf(song)) },
+            "アーティストを表示" to { openArtist(song) },
+            "アルバムを表示" to { push(Screen.Songs(null, song.albumId, song.album)) },
             "タグを編集" to { push(Screen.TagEdit(listOf(song.id), song.title)) },
             "ライブラリから外す" to { excludeSongs(listOf(song)) },
         )
@@ -707,7 +727,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Artists -> ArtistsScreen(
                                     lib,
-                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
@@ -715,7 +735,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 is Screen.Songs -> {
-                                    val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId) }
+                                    val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId, scr.byTrack) }
                                     SongsScreen(scr.title, list, state.mediaId, numbered = false, sorted = scr.albumId == null, onLong = { idx -> showSong(list[idx]) }) { index ->
                                         pc.playQueue(list, index)
                                         push(Screen.Player)
@@ -725,8 +745,18 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     pc, state, current, frontSong, progress,
                                     onEqualizer = { push(Screen.Equalizer) },
                                     onArtSlot = { playerRect = it },
-                                    onArtist = { sg -> push(Screen.Albums(sg.group, sg.group)) },
+                                    onArtist = { sg -> openArtist(sg) },
                                     onAlbum = { sg -> push(Screen.Songs(null, sg.albumId, sg.album)) },
+                                    onArtistLong = { sg ->
+                                        pickArtist(sg) { name, byTrack ->
+                                            val ss = lib.songsOf(name, null, byTrack)
+                                            groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(name, null, name, byTrack)) }, "アルバムを表示" to { push(Screen.Albums(name, name, byTrack)) }))
+                                        }
+                                    },
+                                    onAlbumLong = { sg ->
+                                        val ss = lib.songsOf(null, sg.albumId)
+                                        groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, sg.albumId, sg.album)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }))
+                                    },
                                     onAddPlaylist = { sg -> showAdd(sg) },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
@@ -1559,18 +1589,20 @@ private fun Modifier.classicDropButton(corner: Dp, enabled: Boolean = true, onCl
 }
 
 /** 押している間、白いハイライトが全面に入る (離すとふわっと消える)。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.vitaPress(
     shape: Shape,
     strength: Float = 0.5f,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier {
     val src = remember { MutableInteractionSource() }
     val lit by rememberHold(src)
     val a by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 30 else 300), label = "press")
     return this
-        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+        .combinedClickable(interactionSource = src, indication = null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
         .drawWithContent {
             drawContent()
             if (a > 0.01f) {
@@ -1922,7 +1954,7 @@ private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (A
 @Composable
 private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
     val albums = remember(lib, screen) {
-        if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist)
+        if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist, screen.byTrack)
     }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
@@ -2197,6 +2229,8 @@ private fun PlayerScreen(
     onArtSlot: (Rect) -> Unit,
     onArtist: (Song) -> Unit,
     onAlbum: (Song) -> Unit,
+    onArtistLong: (Song) -> Unit,
+    onAlbumLong: (Song) -> Unit,
     onAddPlaylist: (Song) -> Unit,
 ) {
     var pos by remember { mutableLongStateOf(0L) }
@@ -2226,7 +2260,7 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxWidth()) {
             Text(
                 face.artist, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onClick = { onArtist(face) }),
+                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onLongClick = { onArtistLong(face) }, onClick = { onArtist(face) }),
             )
             Text(
                 face.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1,
@@ -2234,7 +2268,7 @@ private fun PlayerScreen(
             )
             Text(
                 face.album, color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onClick = { onAlbum(face) }),
+                modifier = Modifier.vitaPress(RoundedCornerShape(6.dp), 0.35f, onLongClick = { onAlbumLong(face) }, onClick = { onAlbum(face) }),
             )
         }
     }
