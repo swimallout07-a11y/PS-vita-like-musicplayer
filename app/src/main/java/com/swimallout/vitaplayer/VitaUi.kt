@@ -150,6 +150,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -224,6 +225,44 @@ sealed interface Screen {
 
 private val LocalRowDelay = compositionLocalOf { 300 }
 private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
+
+/** いまの音の出力先を、再生画面の下の真ん中に小さく表示する。 */
+@Composable
+private fun OutputLabel(modifier: Modifier) {
+    val octx = LocalContext.current
+    var route by remember { mutableStateOf("") }
+    DisposableEffect(octx) {
+        val am = octx.getSystemService(android.media.AudioManager::class.java)
+        fun upd() {
+            val t = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+            route = when {
+                t.any { it == android.media.AudioDeviceInfo.TYPE_USB_DEVICE || it == android.media.AudioDeviceInfo.TYPE_USB_HEADSET } -> "USB (Android標準の出力)"
+                t.any { it == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET } -> "Bluetooth"
+                t.any { it == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET } -> "有線イヤホン"
+                else -> "本体スピーカー"
+            }
+        }
+        upd()
+        val cb = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(a: Array<out android.media.AudioDeviceInfo>) { upd() }
+            override fun onAudioDevicesRemoved(r: Array<out android.media.AudioDeviceInfo>) { upd() }
+        }
+        am.registerAudioDeviceCallback(cb, null)
+        onDispose { am.unregisterAudioDeviceCallback(cb) }
+    }
+    val text = when {
+        UsbDac.activeDesc.isNotEmpty() -> "USB直結  ${UsbDac.activeDesc}"
+        UiSettings.bitPerfect && BitPerfect.status.contains("出力中") ->
+            "USB ビットパーフェクト  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
+        else -> route
+    }
+    if (text.isNotBlank()) {
+        Text(
+            text, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1,
+            modifier = modifier.navigationBarsPadding().padding(bottom = 8.dp),
+        )
+    }
+}
 
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
@@ -2118,6 +2157,7 @@ private fun PlayerScreen(
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
+        OutputLabel(Modifier.align(Alignment.BottomCenter).then(fadeMod))
         if (landscape) {
             Row(
                 Modifier

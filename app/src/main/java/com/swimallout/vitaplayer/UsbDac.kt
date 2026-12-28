@@ -20,6 +20,10 @@ object UsbDac {
     var status by mutableStateOf("")
         private set
 
+    /** いま直結で出力しているときの説明 (例: 44100Hz / 16bit)。していなければ空。 */
+    var activeDesc by mutableStateOf("")
+        private set
+
     private const val ACTION_PERMISSION = "com.swimallout.vitaplayer.USB_PERMISSION"
 
     class Alt(
@@ -156,6 +160,7 @@ object UsbDac {
         val subslot: Int, val bitRes: Int, val rate: Int, val channels: Int, val description: String,
     ) {
         fun close() {
+            activeDesc = ""
             try { UsbNative.nClose(handle) } catch (_: Throwable) {}
             try { zero?.let { conn.setInterface(it) } } catch (_: Throwable) {}
             try { conn.releaseInterface(intf) } catch (_: Throwable) {}
@@ -205,6 +210,7 @@ object UsbDac {
                 if (h == 0L) { conn.releaseInterface(intf); last = "出力を開始できません"; continue }
                 val desc = "$name: 直結で出力中 (${rate}Hz / ${a.bitRes}bit)"
                 status = desc
+                activeDesc = "${rate}Hz / ${a.bitRes}bit"
                 val zero = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == 0 }
                 return Out(conn, intf, zero, h, a.subslot, a.bitRes, rate, 2, desc)
             }
