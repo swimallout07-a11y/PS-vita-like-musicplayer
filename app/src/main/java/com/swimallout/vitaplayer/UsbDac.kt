@@ -77,7 +77,7 @@ object UsbDac {
         }
     }
 
-    fun setStatus(s: String) { status = s }
+    fun postStatus(s: String) { status = s }
 
     // ---- 記述子の読み取り ----
     fun parse(raw: ByteArray): Parsed {

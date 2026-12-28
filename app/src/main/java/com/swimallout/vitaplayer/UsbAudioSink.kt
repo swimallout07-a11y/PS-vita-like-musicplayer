@@ -84,7 +84,7 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
         val lostFrames = UsbNative.nBuffered(o.handle) / (o.subslot * 2)
         resumeBaseUs = if (pos != C.TIME_UNSET) pos + lostFrames * 1_000_000L / o.rate else -1L
         closeOut()
-        UsbDac.setStatus("使っていないので、USB 機器を Android に返しました (再生で自動的に戻ります)")
+        UsbDac.postStatus("使っていないので、USB 機器を Android に返しました (再生で自動的に戻ります)")
     }
 
     private fun ensureOpen(): Boolean {
