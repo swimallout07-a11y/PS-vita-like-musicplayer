@@ -22,6 +22,7 @@ import com.google.common.collect.ImmutableList
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private var usbSink: UsbAudioSink? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -34,11 +35,15 @@ class PlaybackService : MediaSessionService() {
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(EqProcessor()))
-                .build()
+            ): AudioSink {
+                // 24bit 以上の曲を、音質を落とさずに USB 直結へ渡せるよう、float 出力を使えるようにする
+                val normal = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(EqProcessor()))
+                    .build()
+                return UsbAudioSink(applicationContext, normal).also { usbSink = it }
+            }
         }
 
         val player = ExoPlayer.Builder(this, renderers)
@@ -50,6 +55,7 @@ class PlaybackService : MediaSessionService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         player.volume = 1f
         // ビットパーフェクト: 曲のサンプリングレートに合わせて USB 機器の出力形式を設定する
@@ -128,6 +134,7 @@ class PlaybackService : MediaSessionService() {
                 release()
             }
             session = null
+            usbSink?.closeNow()
         } catch (_: Exception) {
         }
         stopSelf()
@@ -135,6 +142,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        usbSink?.closeNow()
         session?.run {
             player.release()
             release()

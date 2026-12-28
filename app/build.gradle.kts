@@ -16,6 +16,12 @@ android {
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = build
         versionName = rootProject.file("VERSION").readText().trim()
+        // USB 直結出力 (ネイティブ) は 64bit の端末だけに入れる
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt") }
     }
 
     // CI が keystore/debug.keystore.b64 から app/debug.keystore を復元する。

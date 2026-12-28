@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
 
     /** ビットパーフェクト中は本体の音量ボタンが効かないので、アプリの音量を上げ下げする。 */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
-        if (UiSettings.bitPerfect && BitPerfect.status.contains("出力中") &&
+        if (((UiSettings.bitPerfect && BitPerfect.status.contains("出力中")) || (UiSettings.usbDirect && UsbDac.status.contains("直結で出力中"))) &&
             (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             val d = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f

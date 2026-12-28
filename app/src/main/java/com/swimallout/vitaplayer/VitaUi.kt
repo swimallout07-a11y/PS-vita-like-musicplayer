@@ -2875,8 +2875,9 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             android.widget.Toast.makeText(sctx, if (ok) "フォントを設定しました" else "フォントを読み込めませんでした (ttf / otf を選んでください)", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    LaunchedEffect(section) { if (section == "usb") UsbDac.refreshStatus(sctx) }
     val titles = mapOf(
-        "usb" to "USB出力 (ビットパーフェクト)", "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
+        "usb" to "USB出力 (直結・ビットパーフェクト)", "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "neon" to "ネオン", "water" to "水面と波", "layout" to "ジャケットの配置", "sleep" to "スリープタイマー", "library" to "ライブラリ",
         "update" to "アップデート", "launch" to "起動アニメーション",
     )
@@ -2909,7 +2910,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("ライブラリ", "外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     GroupHeader("音")
-                    CategoryRow("USB出力 (ビットパーフェクト)", if (UiSettings.bitPerfect) "オン" else "USB DACへ音をそのまま送る") { onOpen("usb", "USB出力 (ビットパーフェクト)") }
+                    CategoryRow("USB出力 (直結・ビットパーフェクト)", if (UiSettings.usbDirect) "直結: オン" else if (UiSettings.bitPerfect) "オン" else "USB DACへ音をそのまま送る") { onOpen("usb", "USB出力 (直結・ビットパーフェクト)") }
                     GroupHeader("アプリ")
                     CategoryRow("起動アニメーション", "起動時のめくる画面") { onOpen("launch", "起動アニメーション") }
                     CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
@@ -3104,6 +3105,19 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
 
                 }
                 "usb" -> {
+                    SettingSwitch("USB直結 (Android のオーディオを通さず、DAC・イヤホン変換アダプタへ音を直接送ります。音量変更やレート変換が一切入りません。使っている間は、ほかのアプリの音は USB 機器から鳴りません)", UiSettings.usbDirect) {
+                        UiSettings.usbDirect = it; UiSettings.save()
+                        if (it) UsbDac.requestPermission(sctx) else UsbDac.refreshStatus(sctx)
+                    }
+                    if (UiSettings.usbDirect) {
+                        if (UsbDac.status.isNotEmpty()) Text(UsbDac.status, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Lime)
+                                .clickable { UsbDac.requestPermission(sctx) }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) { Text("許可を求める / 状態を更新", color = Color(0xFF2A1060), fontSize = 14.sp) }
+                        Text("直結のあいだは、イコライザーは効きません。止めたまま20秒たつと、機器を Android に返します。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    }
                     SettingSwitch("ビットパーフェクト出力 (USB DAC・イヤホン変換アダプタにつないだときだけ有効。Android 14 以降。音量やレート変換などの処理をせず、曲のデータをそのまま送ります。この間はイコライザーは効きません)", UiSettings.bitPerfect) {
                         UiSettings.bitPerfect = it; UiSettings.save(); BitPerfect.reapply(sctx)
                     }

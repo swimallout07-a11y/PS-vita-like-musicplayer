@@ -70,6 +70,7 @@ object UiSettings {
     var smoothGlow by mutableStateOf(false)         // 光・水面を60fpsで描く (既定は省電力の30fps)
     var lockAnim by mutableStateOf(true)            // 起動時に Vita 風のめくるロック画面を出す
     var bitPerfect by mutableStateOf(false)            // USB DAC へビットパーフェクト出力
+    var usbDirect by mutableStateOf(false)             // USB DAC へ直結 (Android のオーディオを通さない)
     var appVolume by mutableFloatStateOf(1f)           // アプリ内の音量 (ビットパーフェクト時の音量調整)
     var lockWait by mutableFloatStateOf(0.5f)         // 自動でめくれるまでの時間 (秒)
     var glowOff by mutableFloatStateOf(0.10f)       // 停止中の明るさ (消したランタン)
@@ -129,6 +130,7 @@ object UiSettings {
         lockWait = p.getFloat("lockWait", lockWait)
         bitPerfect = p.getBoolean("bitPerfect", bitPerfect)
         appVolume = p.getFloat("appVolume", appVolume)
+        usbDirect = p.getBoolean("usbDirect", usbDirect)
         waterSim = p.getBoolean("waterSim", waterSim)
         waveAmp = p.getFloat("waveAmp", waveAmp)
         waveSpeed = p.getFloat("waveSpeed", waveSpeed)
@@ -148,7 +150,7 @@ object UiSettings {
             ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
             ?.putBoolean("bgImageOn", bgImageOn)?.putInt("bgImageVer", bgImageVer)
             ?.putFloat("bgImgBlur", bgImgBlur)?.putFloat("bgImgBright", bgImgBright)
-            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("perspective", perspective)?.putInt("artBlurLevel", artBlurLevel)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("floorStrength", floorStrength)?.putFloat("floorSpread", floorSpread)?.putFloat("glowOff", glowOff)?.putBoolean("lockAnim", lockAnim)?.putBoolean("smoothGlow", smoothGlow)?.putFloat("lockWait", lockWait)?.putBoolean("waterSim", waterSim)?.putFloat("waveAmp", waveAmp)?.putFloat("waveSpeed", waveSpeed)?.putFloat("waveScale", waveScale)?.putBoolean("neon", neon)?.putFloat("neonStrength", neonStrength)?.putFloat("neonSpread", neonSpread)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)?.putBoolean("bitPerfect", bitPerfect)?.putFloat("appVolume", appVolume)
+            ?.putBoolean("bgImgPlayer", bgImgPlayer)?.putInt("bgMode", bgMode)?.putBoolean("glowLeak", glowLeak)?.putFloat("glowLeakStrength", glowLeakStrength)?.putFloat("glowSpread", glowSpread)?.putFloat("perspective", perspective)?.putInt("artBlurLevel", artBlurLevel)?.putFloat("glowSpeed", glowSpeed)?.putBoolean("glowFloor", glowFloor)?.putFloat("floorStrength", floorStrength)?.putFloat("floorSpread", floorSpread)?.putFloat("glowOff", glowOff)?.putBoolean("lockAnim", lockAnim)?.putBoolean("smoothGlow", smoothGlow)?.putFloat("lockWait", lockWait)?.putBoolean("waterSim", waterSim)?.putFloat("waveAmp", waveAmp)?.putFloat("waveSpeed", waveSpeed)?.putFloat("waveScale", waveScale)?.putBoolean("neon", neon)?.putFloat("neonStrength", neonStrength)?.putFloat("neonSpread", neonSpread)?.putFloat("bgImgSat", bgImgSat)?.putFloat("bgImgTint", bgImgTint)?.putBoolean("bitPerfect", bitPerfect)?.putFloat("appVolume", appVolume)?.putBoolean("usbDirect", usbDirect)
             ?.apply()
     }
 
