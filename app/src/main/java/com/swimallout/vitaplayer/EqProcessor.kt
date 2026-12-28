@@ -152,14 +152,16 @@ class EqProcessor : BaseAudioProcessor() {
         if (state.size != channels) onFlush()
         if (appliedVersion != EqState.version.get()) recompute()
         val out = replaceOutputBuffer(size)
-        val anyActive = active.any { it }
-        if (!anyActive) {
+        // ビットパーフェクトのときは EQ を通さない。音量だけ、アプリ内の音量 (100%未満のとき) をかける
+        val vol = UiSettings.appVolume.coerceIn(0f, 1f)
+        val anyActive = !UiSettings.bitPerfect && active.any { it }
+        if (!anyActive && vol >= 0.999f) {
             out.put(inputBuffer)
         } else if (encoding == C.ENCODING_PCM_16BIT) {
             var ch = 0
             while (inputBuffer.remaining() >= 2) {
                 val s = inputBuffer.short.toDouble()
-                val y = process(s, ch).coerceIn(-32768.0, 32767.0)
+                val y = (if (anyActive) process(s, ch) else s).times(vol).coerceIn(-32768.0, 32767.0)
                 out.putShort(y.toInt().toShort())
                 ch = (ch + 1) % channels
             }
@@ -167,7 +169,7 @@ class EqProcessor : BaseAudioProcessor() {
             var ch = 0
             while (inputBuffer.remaining() >= 4) {
                 val s = inputBuffer.float.toDouble()
-                val y = process(s, ch).coerceIn(-1.0, 1.0)
+                val y = (if (anyActive) process(s, ch) else s).times(vol).coerceIn(-1.0, 1.0)
                 out.putFloat(y.toFloat())
                 ch = (ch + 1) % channels
             }

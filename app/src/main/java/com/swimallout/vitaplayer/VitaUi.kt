@@ -2876,7 +2876,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
         }
     }
     val titles = mapOf(
-        "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
+        "usb" to "USB出力 (ビットパーフェクト)", "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "neon" to "ネオン", "water" to "水面と波", "layout" to "ジャケットの配置", "sleep" to "スリープタイマー", "library" to "ライブラリ",
         "update" to "アップデート", "launch" to "起動アニメーション",
     )
@@ -2908,6 +2908,8 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     GroupHeader("ライブラリ・便利機能")
                     CategoryRow("ライブラリ", "外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
+                    GroupHeader("音")
+                    CategoryRow("USB出力 (ビットパーフェクト)", if (UiSettings.bitPerfect) "オン" else "USB DACへ音をそのまま送る") { onOpen("usb", "USB出力 (ビットパーフェクト)") }
                     GroupHeader("アプリ")
                     CategoryRow("起動アニメーション", "起動時のめくる画面") { onOpen("launch", "起動アニメーション") }
                     CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
@@ -3100,6 +3102,16 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 UiSettings.bgBright = it; UiSettings.save()
             }
 
+                }
+                "usb" -> {
+                    SettingSwitch("ビットパーフェクト出力 (USB DAC・イヤホン変換アダプタにつないだときだけ有効。Android 14 以降。音量やレート変換などの処理をせず、曲のデータをそのまま送ります。この間はイコライザーは効きません)", UiSettings.bitPerfect) {
+                        UiSettings.bitPerfect = it; UiSettings.save(); BitPerfect.reapply(sctx)
+                    }
+                    if (BitPerfect.status.isNotEmpty()) Text(BitPerfect.status, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    SettingSlider("アプリの音量 (ビットパーフェクトのときは、本体の音量ボタンが効かないので、ここで調整します。100%以外にすると、厳密なビットパーフェクトではなくなります)", UiSettings.appVolume, 0f..1f, "${(UiSettings.appVolume * 100).toInt()}%") {
+                        UiSettings.appVolume = it; UiSettings.save()
+                    }
+                    Text("ほかのアプリの音は、ビットパーフェクトの間、USB 機器からは鳴らないことがあります。通知音なども同じです。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "font" -> {
                     Text(if (AppFont.family != null) "使用中のフォント: ${AppFont.name}" else "今は標準のフォントです。", color = Theme.ink, fontSize = 15.sp)

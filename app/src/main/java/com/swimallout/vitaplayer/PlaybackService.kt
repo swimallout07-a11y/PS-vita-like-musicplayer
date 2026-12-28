@@ -26,6 +26,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         EqState.load(this)
+        UiSettings.load(this)
 
         // 端末のイコライザー効果は使わず、再生パイプライン内の自前EQを通す
         val renderers = object : DefaultRenderersFactory(this) {
@@ -51,6 +52,17 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         player.volume = 1f
+        // ビットパーフェクト: 曲のサンプリングレートに合わせて USB 機器の出力形式を設定する
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                BitPerfect.apply(applicationContext, format.sampleRate, format.pcmEncoding)
+            }
+        })
+        BitPerfect.watchDevices(this)
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
