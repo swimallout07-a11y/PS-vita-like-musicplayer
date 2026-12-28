@@ -2304,10 +2304,6 @@ private fun PlayerScreen(
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
-        OutputLabel(Modifier.align(Alignment.BottomCenter).then(fadeMod))
-        if (UiSettings.usbDirect && UsbDac.connected) {
-            VolumeBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (landscape) 50.dp else 128.dp).then(fadeMod))
-        }
         if (landscape) {
             Row(
                 Modifier
@@ -2344,6 +2340,10 @@ private fun PlayerScreen(
                     extras()
                 }
             }
+        }
+        OutputLabel(Modifier.align(Alignment.BottomCenter).then(fadeMod))
+        if (UiSettings.usbDirect && UsbDac.connected) {
+            VolumeBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (landscape) 50.dp else 128.dp).then(fadeMod))
         }
     }
 }
