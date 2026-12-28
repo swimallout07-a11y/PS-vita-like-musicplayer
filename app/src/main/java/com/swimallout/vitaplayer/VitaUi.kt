@@ -137,6 +137,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.ui.draw.scale
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -226,11 +230,12 @@ sealed interface Screen {
 private val LocalRowDelay = compositionLocalOf { 300 }
 private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 
-/** いまの音の出力先を、再生画面の下の真ん中に小さく表示する。 */
+/** いまの音の出力先を、再生画面の下の真ん中に小さく表示する。直結のときは押すと詳細が出る。 */
 @Composable
 private fun OutputLabel(modifier: Modifier) {
     val octx = LocalContext.current
     var route by remember { mutableStateOf("") }
+    var detail by remember { mutableStateOf<String?>(null) }
     DisposableEffect(octx) {
         val am = octx.getSystemService(android.media.AudioManager::class.java)
         fun upd() {
@@ -250,16 +255,9 @@ private fun OutputLabel(modifier: Modifier) {
         am.registerAudioDeviceCallback(cb, null)
         onDispose { am.unregisterAudioDeviceCallback(cb) }
     }
-    var diag by remember { mutableStateOf("") }
-    LaunchedEffect(UsbDac.activeDesc) {
-        while (UsbDac.activeDesc.isNotEmpty()) {
-            diag = UsbDac.diag(UsbDac.activeHandle)
-            kotlinx.coroutines.delay(1000)
-        }
-        diag = ""
-    }
+    val direct = UsbDac.activeDesc.isNotEmpty()
     val text = when {
-        UsbDac.activeDesc.isNotEmpty() -> "USB直結  ${UsbDac.activeDesc}\n$diag"
+        direct -> "USB直結  ${UsbDac.activeDesc}"
         UiSettings.bitPerfect && BitPerfect.status.contains("出力中") ->
             "USB ビットパーフェクト  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
         UiSettings.usbDirect && UsbDac.status.isNotEmpty() -> "$route\n直結できていません: ${UsbDac.status}"
@@ -269,15 +267,77 @@ private fun OutputLabel(modifier: Modifier) {
         Text(
             text, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 3,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 8.dp),
+            modifier = modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 8.dp)
+                .then(if (direct) Modifier.clickable { detail = UsbDac.diag(UsbDac.activeHandle) } else Modifier),
         )
+    }
+    detail?.let { d ->
+        AlertDialog(
+            onDismissRequest = { detail = null },
+            title = { Text("USB直結の詳細") },
+            text = { Text("${UsbDac.activeDesc}\n\n$d", fontSize = 13.sp) },
+            confirmButton = { TextButton(onClick = { detail = null }) { Text("閉じる") } },
+        )
+    }
+}
+
+/** 直結のときの音量の表示 (再生画面では常に、ほかの画面では、音量を変えたときだけ出す)。つまみを動かして調整もできる。 */
+@Composable
+private fun VolumeBar(modifier: Modifier = Modifier) {
+    val p = UiSettings.appVolume
+    var widthPx by remember { mutableIntStateOf(1) }
+    fun setFrom(x: Float) { UiSettings.appVolume = (x / widthPx).coerceIn(0f, 1f) }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            if (p <= 0.001f) Icons.Filled.VolumeOff else if (p < 0.6f) Icons.Filled.VolumeDown else Icons.Filled.VolumeUp,
+            null, tint = Color.White, modifier = Modifier.size(22.dp),
+        )
+        Box(
+            Modifier
+                .width(190.dp).height(26.dp)
+                .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) { detectTapGestures(onTap = { setFrom(it.x); UiSettings.save() }) }
+                .pointerInput(Unit) { detectHorizontalDragGestures(onDragEnd = { UiSettings.save() }) { c, _ -> setFrom(c.position.x) } },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f)))
+            Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(5.dp).clip(RoundedCornerShape(50)).background(Lime))
+        }
+        Text(UiSettings.volumeLabel(), color = Color.White, fontSize = 13.sp, modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+/** 再生画面以外で、直結の音量を変えたとき (音量ボタンなど) だけ、下に少しの間出す。 */
+@Composable
+private fun VolumeHud(onPlayer: Boolean, modifier: Modifier) {
+    var show by remember { mutableStateOf(false) }
+    var last by remember { mutableFloatStateOf(UiSettings.appVolume) }
+    val v = UiSettings.appVolume
+    LaunchedEffect(v) {
+        if (kotlin.math.abs(v - last) > 1e-4f) {
+            last = v
+            if (UiSettings.usbDirect) { show = true; delay(1600); show = false }
+        }
+    }
+    if (UiSettings.usbDirect && show && !onPlayer) {
+        VolumeBar(modifier.navigationBarsPadding().padding(bottom = 92.dp))
     }
 }
 
 @Composable
 fun VitaApp(pc: PlayerController, resumeTick: Int) {
     val fctx = LocalContext.current
-    remember(fctx) { AppFont.load(fctx); true }
+    remember(fctx) { AppFont.load(fctx); UsbDac.watchAttach(fctx); true }
     MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
         val fam = AppFont.family
         androidx.compose.material3.ProvideTextStyle(if (fam != null) androidx.compose.ui.text.TextStyle(fontFamily = fam) else androidx.compose.ui.text.TextStyle.Default) {
@@ -963,6 +1023,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
         }
       }
+      VolumeHud(onPlayer = screen == Screen.Player, modifier = Modifier.align(Alignment.BottomCenter))
       CompositionLocalProvider(LocalBackdrop provides fullBackdrop) {
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
@@ -1750,7 +1811,27 @@ private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () 
     Column(Modifier.fillMaxSize()) {
         val vctx = androidx.compose.ui.platform.LocalContext.current
         val ver = remember { try { "ver." + vctx.packageManager.getPackageInfo(vctx.packageName, 0).versionName } catch (e: Throwable) { "" } }
-        Header(ver)
+        Box(Modifier.fillMaxWidth()) {
+            Header(ver)
+            if (UsbDac.connected) {
+                Row(
+                    Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text("直結", color = Theme.ink, fontSize = 13.sp)
+                    Switch(
+                        checked = UiSettings.usbDirect,
+                        onCheckedChange = { UsbDac.setDirect(vctx, it) },
+                        modifier = Modifier.scale(0.78f),
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Lime, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
+                            uncheckedTrackColor = Theme.wash(0.20f), uncheckedThumbColor = Color.White.copy(alpha = 0.8f), uncheckedBorderColor = Color.White.copy(alpha = 0.35f),
+                        ),
+                    )
+                }
+            }
+        }
         VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
         VitaRow(stringResource(R.string.albums), null, index = 1, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
         VitaRow(stringResource(R.string.songs), null, index = 2, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
@@ -1941,7 +2022,7 @@ private fun ExtraButton(icon: ImageVector, label: String, active: Boolean, onCli
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
         Text(
-            label, color = tint, fontSize = 12.sp,
+            label, color = tint, fontSize = 12.sp, fontFamily = AppFont.family,
             style = androidx.compose.ui.text.TextStyle(
                 shadow = if (active) androidx.compose.ui.graphics.Shadow(Lime.copy(alpha = 0.9f), blurRadius = 14f) else null,
             ),
@@ -2168,6 +2249,9 @@ private fun PlayerScreen(
         }
 
         OutputLabel(Modifier.align(Alignment.BottomCenter).then(fadeMod))
+        if (UiSettings.usbDirect) {
+            VolumeBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (landscape) 50.dp else 128.dp).then(fadeMod))
+        }
         if (landscape) {
             Row(
                 Modifier
@@ -3156,8 +3240,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                 }
                 "usb" -> {
                     SettingSwitch("USB直結 (Android のオーディオを通さず、DAC・イヤホン変換アダプタへ音を直接送ります。音量変更やレート変換が一切入りません。使っている間は、ほかのアプリの音は USB 機器から鳴りません)", UiSettings.usbDirect) {
-                        UiSettings.usbDirect = it; UiSettings.save()
-                        if (it) UsbDac.requestPermission(sctx) else UsbDac.refreshStatus(sctx)
+                        UsbDac.setDirect(sctx, it)
                     }
                     if (UiSettings.usbDirect) {
                         if (UsbDac.status.isNotEmpty()) Text(UsbDac.status, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))

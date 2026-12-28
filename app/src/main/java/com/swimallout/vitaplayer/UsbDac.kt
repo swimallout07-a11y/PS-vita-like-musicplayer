@@ -87,6 +87,36 @@ object UsbDac {
         um.requestPermission(d, pi)
     }
 
+    /** USB オーディオ機器がつながっているか (ホームの直結スイッチの表示用)。 */
+    var connected by mutableStateOf(false)
+        private set
+
+    fun refreshConnected(ctx: Context) { connected = findDevice(ctx.applicationContext) != null }
+
+    private var watching = false
+    fun watchAttach(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext
+        val f = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { refreshConnected(app); refreshStatus(app) }
+        }
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(r, f)
+        refreshConnected(app)
+    }
+
+    /** 直結のオン・オフ。オンにするときは、いきなり大きな音が出ないよう、音量を 0 (ミュート) にする。 */
+    fun setDirect(ctx: Context, on: Boolean) {
+        if (on && !UiSettings.usbDirect) UiSettings.appVolume = 0f
+        UiSettings.usbDirect = on
+        UiSettings.save()
+        if (on) requestPermission(ctx) else refreshStatus(ctx)
+    }
+
     fun refreshStatus(ctx: Context) {
         status = when {
             !UiSettings.usbDirect -> ""
