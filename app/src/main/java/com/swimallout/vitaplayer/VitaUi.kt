@@ -3995,7 +3995,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
         ) {
             Column(
                 Modifier
-                    .widthIn(min = 170.dp, max = 260.dp)
+                    .widthIn(min = 170.dp, max = 330.dp)
                     .clip(RoundedCornerShape(12.dp))
             ) {
                 options.forEachIndexed { i, (label, action) ->
@@ -4008,7 +4008,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                             .background(if (lit) Color(0x55FFFFFF) else Color.Transparent)
                             .clickable(interactionSource = src, indication = null) { close(action) }
                             .padding(horizontal = 18.dp, vertical = 13.dp)
-                    ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
