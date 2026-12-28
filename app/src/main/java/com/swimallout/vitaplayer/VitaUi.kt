@@ -254,12 +254,14 @@ private fun OutputLabel(modifier: Modifier) {
         UsbDac.activeDesc.isNotEmpty() -> "USB直結  ${UsbDac.activeDesc}"
         UiSettings.bitPerfect && BitPerfect.status.contains("出力中") ->
             "USB ビットパーフェクト  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
+        UiSettings.usbDirect && UsbDac.status.isNotEmpty() -> "$route\n直結できていません: ${UsbDac.status}"
         else -> route
     }
     if (text.isNotBlank()) {
         Text(
-            text, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1,
-            modifier = modifier.navigationBarsPadding().padding(bottom = 8.dp),
+            text, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 3,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 8.dp),
         )
     }
 }
