@@ -115,10 +115,6 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
         started = false; inputEnded = false; resumeBaseUs = -1L
     }
 
-    override fun experimentalFlushWithoutAudioTrackRelease() {
-        if (!usb) super.experimentalFlushWithoutAudioTrackRelease() else flush()
-    }
-
     override fun reset() {
         if (!usb) { super.reset(); return }
         out?.let { UsbNative.nFlush(it.handle); UsbNative.nPaused(it.handle, true) }
