@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         if (((UiSettings.bitPerfect && BitPerfect.status.contains("出力中")) || (UiSettings.usbDirect && UsbDac.status.contains("直結で出力中"))) &&
             (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
-            val d = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f
+            val d = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) 0.03f else -0.03f
             UiSettings.appVolume = (UiSettings.appVolume + d).coerceIn(0f, 1f)
             UiSettings.save()
             return true

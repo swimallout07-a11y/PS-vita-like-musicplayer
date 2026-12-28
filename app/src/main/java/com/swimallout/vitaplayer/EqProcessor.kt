@@ -153,7 +153,7 @@ class EqProcessor : BaseAudioProcessor() {
         if (appliedVersion != EqState.version.get()) recompute()
         val out = replaceOutputBuffer(size)
         // ビットパーフェクトのときは EQ を通さない。音量だけ、アプリ内の音量 (100%未満のとき) をかける
-        val vol = UiSettings.appVolume.coerceIn(0f, 1f)
+        val vol = if (UiSettings.bitPerfect) UiSettings.volumeGain() else 1f
         val anyActive = !UiSettings.bitPerfect && active.any { it }
         if (!anyActive && vol >= 0.999f) {
             out.put(inputBuffer)

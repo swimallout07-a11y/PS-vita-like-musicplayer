@@ -3164,7 +3164,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                         UiSettings.bitPerfect = it; UiSettings.save(); BitPerfect.reapply(sctx)
                     }
                     if (BitPerfect.status.isNotEmpty()) Text(BitPerfect.status, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
-                    SettingSlider("アプリの音量 (ビットパーフェクトのときは、本体の音量ボタンが効かないので、ここで調整します。100%以外にすると、厳密なビットパーフェクトではなくなります)", UiSettings.appVolume, 0f..1f, "${(UiSettings.appVolume * 100).toInt()}%") {
+                    SettingSlider("アプリの音量 (USB直結・ビットパーフェクトのときは、本体の音量が効かないので、ここで調整します。0dB が最大で、そのまま DAC へ送ります。小さくするほど、データを小さく計算して送ります。最初は小さめにして、少しずつ上げてください)", UiSettings.appVolume, 0f..1f, UiSettings.volumeLabel()) {
                         UiSettings.appVolume = it; UiSettings.save()
                     }
                     Text("ほかのアプリの音は、ビットパーフェクトの間、USB 機器からは鳴らないことがあります。通知音なども同じです。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))

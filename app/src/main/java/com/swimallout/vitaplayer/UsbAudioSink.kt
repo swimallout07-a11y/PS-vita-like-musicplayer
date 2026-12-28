@@ -28,6 +28,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     private val handler = Handler(Looper.getMainLooper())
     private val idleClose = Runnable { closeForIdle() }
     private var scratch = ByteArray(0)
+    private var playing = false
+    private var rampFrames = 0L
 
     private fun inBytes(enc: Int) = when (enc) {
         C.ENCODING_PCM_16BIT -> 2
@@ -98,11 +100,13 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
 
     override fun play() {
         if (!usb) { super.play(); return }
+        playing = true
         handler.removeCallbacks(idleClose)
         if (ensureOpen()) UsbNative.nPaused(out!!.handle, false)
     }
 
     override fun pause() {
+        playing = false
         if (!usb) { super.pause(); return }
         out?.let { UsbNative.nPaused(it.handle, true) }
         handler.removeCallbacks(idleClose)
@@ -112,13 +116,13 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     override fun flush() {
         if (!usb) { super.flush(); return }
         out?.let { UsbNative.nFlush(it.handle) }
-        started = false; inputEnded = false; resumeBaseUs = -1L
+        started = false; inputEnded = false; resumeBaseUs = -1L; rampFrames = 0
     }
 
     override fun reset() {
         if (!usb) { super.reset(); return }
-        out?.let { UsbNative.nFlush(it.handle); UsbNative.nPaused(it.handle, true) }
-        started = false; inputEnded = false
+        out?.let { UsbNative.nFlush(it.handle) }
+        started = false; inputEnded = false; rampFrames = 0
         handler.removeCallbacks(idleClose)
         handler.postDelayed(idleClose, 10_000)
     }
@@ -145,6 +149,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
         }
         val o = out!!
         inputEnded = false
+        // 再生中なのに止まったままになるのを防ぐ (形式が変わった直後など、play() がもう一度呼ばれないことがある)
+        UsbNative.nPaused(o.handle, !playing)
         if (!started) { startUs = presentationTimeUs; started = true }
         val ib = inBytes(f.pcmEncoding)
         val inCh = f.channelCount
@@ -166,8 +172,12 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     private fun convert(src: ByteBuffer, frames: Int, enc: Int, inCh: Int, subslot: Int, bitRes: Int) {
         val b = src.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         var pos = b.position()
-        val gain = UiSettings.appVolume.coerceIn(0f, 1f)
-        val useGain = gain < 0.999f
+        val baseGain = UiSettings.volumeGain()
+        val rampLen = (out?.rate ?: 44100) * 3L / 100   // 曲の頭の 30ms で音量を上げる (プツッという音を防ぐ)
+        val rampStart = rampFrames
+        rampFrames += frames
+        val gain = baseGain
+        val useGain = true
         var o = 0
         val dst = scratch
         for (fr in 0 until frames) {
@@ -187,7 +197,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
                         Math.round(fl.toDouble() * 2147483647.0)
                     }
                 }
-                val g = if (useGain) Math.round(v * gain.toDouble()) else v
+                val rf = if (rampStart + fr < rampLen) (rampStart + fr).toDouble() / rampLen else 1.0
+                val g = if (useGain) Math.round(v * gain.toDouble() * rf) else v
                 if (c == 0) l = g else r = g
             }
             pos += inCh * when (enc) { C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
