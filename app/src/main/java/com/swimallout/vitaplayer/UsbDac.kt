@@ -91,7 +91,10 @@ object UsbDac {
     var connected by mutableStateOf(false)
         private set
 
-    fun refreshConnected(ctx: Context) { connected = findDevice(ctx.applicationContext) != null }
+    fun refreshConnected(ctx: Context) {
+        connected = findDevice(ctx.applicationContext) != null
+        if (!connected && UiSettings.usbDirect) UiSettings.usbDirect = false
+    }
 
     private var watching = false
     fun watchAttach(ctx: Context) {
@@ -103,7 +106,12 @@ object UsbDac {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         val r = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { refreshConnected(app); refreshStatus(app) }
+            override fun onReceive(c: Context, i: Intent) {
+                refreshConnected(app)
+                // イヤホンを外したら、直結はオフにする (次に使うときは、手動でオンにする)
+                if (!connected && UiSettings.usbDirect) { UiSettings.usbDirect = false; UiSettings.save() }
+                refreshStatus(app)
+            }
         }
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(r, f)
         refreshConnected(app)

@@ -135,7 +135,6 @@ object UiSettings {
         lockWait = p.getFloat("lockWait", lockWait)
         bitPerfect = p.getBoolean("bitPerfect", bitPerfect)
         appVolume = p.getFloat("appVol2", appVolume)
-        usbDirect = p.getBoolean("usbDirect", usbDirect)
         waterSim = p.getBoolean("waterSim", waterSim)
         waveAmp = p.getFloat("waveAmp", waveAmp)
         waveSpeed = p.getFloat("waveSpeed", waveSpeed)

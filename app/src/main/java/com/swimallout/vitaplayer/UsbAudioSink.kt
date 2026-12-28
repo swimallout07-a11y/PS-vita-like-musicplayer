@@ -29,6 +29,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     private val idleClose = Runnable { closeForIdle() }
     private var scratch = ByteArray(0)
     private var playing = false
+    private var wishDirect = false
+    private var lastFormat: Format? = null
     private var rampFrames = 0L
 
     private fun inBytes(enc: Int) = when (enc) {
@@ -42,6 +44,8 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         handler.removeCallbacks(idleClose)
+        wishDirect = UiSettings.usbDirect
+        lastFormat = inputFormat
         val ok = UiSettings.usbDirect &&
             inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW &&
             inBytes(inputFormat.pcmEncoding) > 0 &&
@@ -141,6 +145,11 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        // 再生の途中で直結をオン・オフしたら、いったん出力を作り直す (再生位置はそのまま)
+        if (UiSettings.usbDirect != wishDirect) {
+            wishDirect = UiSettings.usbDirect
+            throw AudioSink.WriteException(PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED, lastFormat ?: Format.Builder().build(), true)
+        }
         if (!usb) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         val f = inFormat!!
         if (!ensureOpen()) {

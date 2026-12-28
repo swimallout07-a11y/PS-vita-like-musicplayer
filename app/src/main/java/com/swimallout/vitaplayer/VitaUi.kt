@@ -155,6 +155,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -235,7 +239,7 @@ private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 private fun OutputLabel(modifier: Modifier) {
     val octx = LocalContext.current
     var route by remember { mutableStateOf("") }
-    var detail by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<String?>(null) }   // null: 閉じている
     DisposableEffect(octx) {
         val am = octx.getSystemService(android.media.AudioManager::class.java)
         fun upd() {
@@ -271,30 +275,74 @@ private fun OutputLabel(modifier: Modifier) {
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 8.dp)
-                .then(if (direct) Modifier.clickable { detail = UsbDac.diag(UsbDac.activeHandle) } else Modifier),
+                .then(if (direct || UsbDac.connected) Modifier.clickable { detail = if (direct) UsbDac.diag(UsbDac.activeHandle) else "" } else Modifier),
         )
     }
     detail?.let { d ->
         AlertDialog(
             onDismissRequest = { detail = null },
-            title = { Text("USB直結の詳細") },
-            text = { Text("${UsbDac.activeDesc}\n\n$d", fontSize = 13.sp) },
+            title = { Text("出力") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (direct) {
+                        Text("USB直結  ${UsbDac.activeDesc}", fontSize = 15.sp)
+                        if (d.isNotBlank()) Text(d, fontSize = 12.sp, color = Color.Gray)
+                    } else {
+                        Text(if (text.isNotBlank()) text else route, fontSize = 15.sp)
+                    }
+                    if (UsbDac.connected) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("USB直結", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = UiSettings.usbDirect,
+                                onCheckedChange = { UsbDac.setDirect(octx, it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent),
+                            )
+                        }
+                        if (UiSettings.usbDirect) Text("オンにすると音量は自動でミュートになります。バーで上げてください。", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { detail = null }) { Text("閉じる") } },
         )
     }
 }
 
-/** 直結のときの音量の表示 (再生画面では常に、ほかの画面では、音量を変えたときだけ出す)。つまみを動かして調整もできる。 */
+/** 直結のときの音量の表示。リキッドグラス風。触ると、バーが少し太くなる。つまみを動かして調整できる。 */
 @Composable
 private fun VolumeBar(modifier: Modifier = Modifier) {
     val p = UiSettings.appVolume
     var widthPx by remember { mutableIntStateOf(1) }
+    var pressed by remember { mutableStateOf(false) }
+    val thick by animateDpAsState(if (pressed) 16.dp else 7.dp, tween(160), label = "volThick")
+    val grow by animateFloatAsState(if (pressed) 1.05f else 1f, tween(160), label = "volGrow")
     fun setFrom(x: Float) { UiSettings.appVolume = (x / widthPx).coerceIn(0f, 1f) }
+    val bd = LocalBackdrop.current
+    val capsule = RoundedCornerShape(50)
+    val glassMod = if (bd != null) {
+        Modifier.drawBackdrop(
+            backdrop = bd,
+            shape = { capsule },
+            effects = {
+                vibrancy()
+                blur((1f + 7f * UiSettings.opacity).dp.toPx())
+                lens((6f + 16f * UiSettings.refraction).dp.toPx(), (10f + 40f * UiSettings.refraction).dp.toPx())
+            },
+            highlight = if (UiSettings.border) ({ Highlight.Default }) else null,
+            layerBlock = { scaleX = grow; scaleY = grow },
+            onDrawSurface = {
+                drawRect(UiSettings.tintColor.copy(alpha = 0.05f + 0.40f * UiSettings.opacity))
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(UiSettings.glowColor.copy(alpha = (0.26f * UiSettings.reflection).coerceAtMost(1f)), Color.Transparent),
+                        startY = 0f, endY = size.height * 0.6f,
+                    ),
+                )
+            },
+        )
+    } else Modifier.glass(30.dp, pressed)
     Row(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.28f))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.then(glassMod).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -304,14 +352,22 @@ private fun VolumeBar(modifier: Modifier = Modifier) {
         )
         Box(
             Modifier
-                .width(190.dp).height(26.dp)
+                .width(190.dp).height(40.dp)
                 .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
-                .pointerInput(Unit) { detectTapGestures(onTap = { setFrom(it.x); UiSettings.save() }) }
-                .pointerInput(Unit) { detectHorizontalDragGestures(onDragEnd = { UiSettings.save() }) { c, _ -> setFrom(c.position.x) } },
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        setFrom(down.position.x)
+                        drag(down.id) { c -> setFrom(c.position.x); c.consume() }
+                        pressed = false
+                        UiSettings.save()
+                    }
+                },
             contentAlignment = Alignment.CenterStart,
         ) {
-            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f)))
-            Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(5.dp).clip(RoundedCornerShape(50)).background(Lime))
+            Box(Modifier.fillMaxWidth().height(thick).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.28f)))
+            Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(thick).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.95f)))
         }
         Text(UiSettings.volumeLabel(), color = Color.White, fontSize = 13.sp, modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
@@ -329,7 +385,7 @@ private fun VolumeHud(onPlayer: Boolean, modifier: Modifier) {
             if (UiSettings.usbDirect) { show = true; delay(1600); show = false }
         }
     }
-    if (UiSettings.usbDirect && show && !onPlayer) {
+    if (UiSettings.usbDirect && UsbDac.connected && show && !onPlayer) {
         VolumeBar(modifier.navigationBarsPadding().padding(bottom = 92.dp))
     }
 }
@@ -1023,8 +1079,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
         }
       }
-      VolumeHud(onPlayer = screen == Screen.Player, modifier = Modifier.align(Alignment.BottomCenter))
       CompositionLocalProvider(LocalBackdrop provides fullBackdrop) {
+        VolumeHud(onPlayer = screen == Screen.Player, modifier = Modifier.align(Alignment.BottomCenter))
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
                 onClick = { pop() },
@@ -2249,7 +2305,7 @@ private fun PlayerScreen(
         }
 
         OutputLabel(Modifier.align(Alignment.BottomCenter).then(fadeMod))
-        if (UiSettings.usbDirect) {
+        if (UiSettings.usbDirect && UsbDac.connected) {
             VolumeBar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (landscape) 50.dp else 128.dp).then(fadeMod))
         }
         if (landscape) {
