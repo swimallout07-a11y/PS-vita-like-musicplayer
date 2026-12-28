@@ -156,7 +156,7 @@ object UsbDac {
 
     /** 開いて、曲の形式に合う設定で出力する準備をする。使えないときは null。 */
     class Out(
-        val conn: UsbDeviceConnection, val intf: UsbInterface, val zero: UsbInterface?, val handle: Long,
+        val conn: UsbDeviceConnection, val intf: UsbInterface, val zero: UsbInterface?, val ac: UsbInterface?, val handle: Long,
         val subslot: Int, val bitRes: Int, val rate: Int, val channels: Int, val description: String,
     ) {
         fun close() {
@@ -164,6 +164,7 @@ object UsbDac {
             try { UsbNative.nClose(handle) } catch (_: Throwable) {}
             try { zero?.let { conn.setInterface(it) } } catch (_: Throwable) {}
             try { conn.releaseInterface(intf) } catch (_: Throwable) {}
+            try { ac?.let { conn.releaseInterface(it) } } catch (_: Throwable) {}
             try { conn.close() } catch (_: Throwable) {}
         }
     }
@@ -182,11 +183,17 @@ object UsbDac {
             if (cands.isEmpty()) { status = "$name: この曲の形式 (${rate}Hz) に対応する設定が見つかりません"; conn.close(); return null }
             val ordered = cands.sortedWith(compareBy({ if (it.bitRes == wantBits) 0 else if (it.bitRes > wantBits) 1 else 2 }, { kotlin.math.abs(it.bitRes - wantBits) }))
             var last = ""
+            var acIntf: UsbInterface? = null
             for (a in ordered) {
                 val intf = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == a.alt } ?: continue
                 // 先にサンプリングレートを設定する (UAC2)
                 if (a.uac2) {
                     if (parsed.clockId < 0 || parsed.acIf < 0) { last = "クロックが見つかりません"; continue }
+                    // 制御用のインターフェースを先に確保しないと、レートの設定が断られる (システムのドライバを外して確保する)
+                    if (acIntf == null) {
+                        val ai = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == parsed.acIf }
+                        if (ai != null && conn.claimInterface(ai, true)) acIntf = ai
+                    }
                     val data = byteArrayOf(rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte(), (rate shr 24).toByte())
                     val wIndex = (parsed.clockId shl 8) or parsed.acIf
                     val r = conn.controlTransfer(0x21, 0x01, 0x0100, wIndex, data, 4, 1000)
@@ -212,8 +219,9 @@ object UsbDac {
                 status = desc
                 activeDesc = "${rate}Hz / ${a.bitRes}bit"
                 val zero = (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.id == a.ifNum && it.alternateSetting == 0 }
-                return Out(conn, intf, zero, h, a.subslot, a.bitRes, rate, 2, desc)
+                return Out(conn, intf, zero, acIntf, h, a.subslot, a.bitRes, rate, 2, desc)
             }
+            try { acIntf?.let { conn.releaseInterface(it) } } catch (_: Throwable) {}
             status = "$name: 直結にできませんでした ($last)"
         } catch (e: Throwable) {
             status = "USB 直結にできませんでした"
