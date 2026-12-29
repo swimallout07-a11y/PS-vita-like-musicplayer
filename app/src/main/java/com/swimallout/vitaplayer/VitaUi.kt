@@ -1040,7 +1040,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
                         edgeTitle = sg.title,
-                        camScale = if (isCur) 1f + 2.5f * lyricsP else 1f,
+                        camScale = if (isCur) 1f + 8f * lyricsP else 1f,
                         modifier = Modifier
                             .zIndex(10f - ap)
                             .offset {
@@ -4600,35 +4600,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tilt
         Brush.horizontalGradient(if (left) listOf(base, hi) else listOf(hi, base), startX = x0, endX = x0 + wEdge),
         topLeft = Offset(x0, 0f), size = androidx.compose.ui.geometry.Size(wEdge, side),
     )
-    if (title.isNotBlank() && wEdge > 7f) {
-        drawIntoCanvas { c ->
-            val n = c.nativeCanvas
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb(215, 255, 255, 255)
-                textSize = (wEdge * 0.62f).coerceAtMost(th * 0.8f)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            }
-            n.save()
-            n.clipRect(x0, 0f, x0 + wEdge, side)
-            n.translate(x0 + wEdge / 2f + paint.textSize * 0.35f, side * 0.04f)
-            n.rotate(90f)
-            val t = android.text.TextUtils.ellipsize(title, android.text.TextPaint(paint), side * 0.92f, android.text.TextUtils.TruncateAt.END).toString()
-            n.drawText(t, 0f, 0f, paint)
-            n.restore()
-        }
-    }
 }
 
 /** 開いたジャケットの裏面 (内側)。ジャケットの色をうすくした紙に、曲の情報を小さく印刷した感じ。 */
 @Composable
 private fun JacketBack(song: Song?, side: Dp, avg: Color) {
-    val paper = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.78f)
-    Box(Modifier.size(side).graphicsLayer { rotationY = 180f }.background(paper), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
-            Text(song?.title.orEmpty(), color = Color(0xFF222222), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Spacer(Modifier.height(4.dp))
-            Text(song?.artist.orEmpty(), color = Color(0xFF444444), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
+    Box(Modifier.size(side).graphicsLayer { rotationY = 180f }) {
+        Art(song, 480, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)))
     }
 }
 
@@ -4672,7 +4651,7 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
                 val pos by produceState(0L, res) { while (res.synced) { value = pc.position(); delay(250) } }
                 val idx = if (res.synced) res.lines.indexOfLast { it.ms <= pos + 250 } else -1
                 LaunchedEffect(idx) { if (idx >= 0) ls.animateScrollToItem((idx - 2).coerceAtLeast(0)) }
-                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(start = 28.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)) {
                     itemsIndexed(res.lines) { i, l ->
                         val cur = i == idx
                         Text(
