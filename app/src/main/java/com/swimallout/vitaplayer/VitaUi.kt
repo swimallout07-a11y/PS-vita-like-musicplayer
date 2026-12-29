@@ -142,6 +142,14 @@ import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -218,6 +226,8 @@ private val Lime = Color(0xFFC6F05A)
 sealed interface Screen {
     data object Menu : Screen
     data object Artists : Screen
+    data object Search : Screen
+    data class SongList(val ids: List<Long>, val title: String) : Screen
     data class Albums(val artist: String?, val title: String, val byTrack: Boolean = false) : Screen
     data class Songs(val artist: String?, val albumId: Long?, val title: String, val byTrack: Boolean = false) : Screen
     data object Player : Screen
@@ -716,6 +726,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             lib.songs.isEmpty() -> CenterText(stringResource(R.string.empty))
                             else -> when (scr) {
                                 Screen.Menu -> MenuScreen(
+                                    onSearch = { push(Screen.Search) },
                                     onArtists = { push(Screen.Artists) },
                                     onAlbums = { push(Screen.Albums(null, albumsLabel)) },
                                     onSongs = { push(Screen.Songs(null, null, songsLabel)) },
@@ -727,13 +738,30 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Artists -> ArtistsScreen(
                                     lib,
-                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アー写を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
                                     onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
+                                Screen.Search -> SearchScreen(
+                                    lib, state.mediaId,
+                                    onPlay = { l, i -> pc.playQueue(l, i); push(Screen.Player) },
+                                    onSongLong = { sg -> showSong(sg) },
+                                    onAllSongs = { l, t -> push(Screen.SongList(l.map { it.id }, t)) },
+                                    onAlbum = { al -> push(Screen.Songs(null, al.albumId, al.name)) },
+                                    onAlbumLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, al.albumId, al.name)) })) },
+                                    onArtist = { a -> push(Screen.Albums(a.name, a.name)) },
+                                    onArtistLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アー写を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } })) },
+                                )
+                                is Screen.SongList -> {
+                                    val list = remember(lib, scr) { scr.ids.mapNotNull { lib.byId[it] } }
+                                    SongsScreen(scr.title, list, state.mediaId, numbered = false, onLong = { idx -> showSong(list[idx]) }) { index ->
+                                        pc.playQueue(list, index)
+                                        push(Screen.Player)
+                                    }
+                                }
                                 is Screen.Songs -> {
                                     val list = remember(lib, scr) { lib.songsOf(scr.artist, scr.albumId, scr.byTrack) }
                                     SongsScreen(scr.title, list, state.mediaId, numbered = false, sorted = scr.albumId == null, onLong = { idx -> showSong(list[idx]) }) { index ->
@@ -1895,7 +1923,7 @@ private fun BackButton(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, m
 // ---------------------------------------------------------------- 一覧画面
 
 @Composable
-private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
+private fun MenuScreen(onSearch: () -> Unit, onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         val vctx = androidx.compose.ui.platform.LocalContext.current
         val ver = remember { try { "ver." + vctx.packageManager.getPackageInfo(vctx.packageName, 0).versionName } catch (e: Throwable) { "" } }
@@ -1903,7 +1931,7 @@ private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () 
             Header(ver)
             if (UsbDac.connected) {
                 Row(
-                    Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+                    Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -1918,6 +1946,9 @@ private fun MenuScreen(onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () 
                         ),
                     )
                 }
+            }
+            IconButton(onClick = onSearch, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
+                Icon(Icons.Filled.Search, "検索", tint = Theme.ink, modifier = Modifier.size(28.dp))
             }
         }
         VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
@@ -1945,7 +1976,7 @@ private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (A
                     subtitle = stringResource(R.string.count_album_song, a.albumCount, a.songCount),
                     onLongClick = { onLong(a) },
                     onClick = { onOpen(a) },
-                ) { Art(a.rep, 160, Modifier.size(56.dp)) }
+                ) { ArtistArt(a, 160, Modifier.size(56.dp)) }
             }
         }
     }
@@ -4009,6 +4040,284 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
                             .clickable(interactionSource = src, indication = null) { close(action) }
                             .padding(horizontal = 18.dp, vertical = 13.dp)
                     ) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 検索・アー写
+
+/** 検索用に正規化 (全角半角・大文字小文字・カタカナ/ひらがなをそろえる)。 */
+private fun normQ(s: String): String {
+    val n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC).lowercase()
+    val sb = StringBuilder(n.length)
+    for (c in n) sb.append(if (c in '\u30A1'..'\u30F6') (c.code - 0x60).toChar() else c)
+    return sb.toString()
+}
+
+/** アーティスト一覧用。アー写があればそれ、無ければ代表アルバムのジャケット。 */
+@Composable
+private fun ArtistArt(a: ArtistItem, px: Int, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val ver = ArtistPhotos.version
+    val bmp by produceState<Bitmap?>(null, a.name, ver) {
+        value = withContext(Dispatchers.IO) {
+            val f = ArtistPhotos.file(ctx, a.name)
+            if (!f.exists()) null else try {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(f.path, o)
+                var s = 1
+                while (o.outWidth / (s * 2) >= px) s *= 2
+                android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+            } catch (e: Throwable) { null }
+        }
+    }
+    val b = bmp
+    if (b != null && ArtistPhotos.has(ctx, a.name)) {
+        Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    } else {
+        Art(a.rep, px, modifier)
+    }
+}
+
+private val netThumbCache = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+}
+
+@Composable
+private fun NetThumb(url: String, modifier: Modifier = Modifier) {
+    val bmp by produceState<Bitmap?>(netThumbCache.get(url), url) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    ArtistPhotos.download(url, 3 * 1024 * 1024)?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        ?.also { netThumbCache.put(url, it) }
+                } catch (e: Throwable) { null }
+            }
+        }
+    }
+    val b = bmp
+    if (b != null) Image(bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    else Box(modifier.background(Color(0x40FFFFFF)))
+}
+
+/** アー写の登録。端末の画像から選ぶ / ネットで探す / 削除。 */
+@Composable
+private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf("top") }
+    var query by remember { mutableStateOf(name) }
+    var busy by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<PhotoCandidate>?>(null) }
+    fun toast(s: String) = android.widget.Toast.makeText(ctx, s, android.widget.Toast.LENGTH_SHORT).show()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            val ok = ArtistPhotos.saveFromUri(ctx, name, uri)
+            busy = false
+            toast(if (ok) "アー写を登録しました" else "画像を読み込めませんでした")
+            if (ok) onDismiss()
+        }
+    }
+    fun doSearch() {
+        scope.launch {
+            busy = true
+            results = ArtistPhotos.searchNet(query.trim())
+            busy = false
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("アー写: $name", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            if (mode == "top") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (ArtistPhotos.has(ctx, name)) {
+                        Image(
+                            bitmap = remember(ArtistPhotos.version) { android.graphics.BitmapFactory.decodeFile(ArtistPhotos.file(ctx, name).path) }
+                                .asImageBitmap(),
+                            contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(140.dp).clip(CircleShape).align(Alignment.CenterHorizontally),
+                        )
+                    }
+                    TextButton(onClick = { picker.launch(arrayOf("image/*")) }, enabled = !busy) { Text("端末の画像から選ぶ") }
+                    TextButton(onClick = { mode = "net"; if (results == null) doSearch() }) { Text("ネットで探す") }
+                    if (ArtistPhotos.has(ctx, name)) {
+                        TextButton(onClick = { ArtistPhotos.remove(ctx, name); onDismiss() }) { Text("アー写を削除") }
+                    }
+                    Text("ネット検索はDeezerとiTunesの公開APIを使います。写真の権利は各権利者にあります。個人利用の範囲でお使いください。", fontSize = 11.sp, color = Color.Gray)
+                }
+            } else {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { doSearch() }),
+                        )
+                        TextButton(onClick = { doSearch() }, enabled = !busy) { Text("検索") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val r = results
+                    when {
+                        busy -> Text("読み込み中…", fontSize = 13.sp)
+                        r == null -> {}
+                        r.isEmpty() -> Text("見つかりませんでした。名前を変えて検索してください。", fontSize = 13.sp)
+                        else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                            modifier = Modifier.height(300.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(r.size) { i ->
+                                val c = r[i]
+                                NetThumb(
+                                    c.thumb,
+                                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                                        scope.launch {
+                                            busy = true
+                                            val ok = ArtistPhotos.saveFromUrl(ctx, name, c.full)
+                                            busy = false
+                                            toast(if (ok) "アー写を登録しました" else "保存できませんでした")
+                                            if (ok) onDismiss()
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { if (mode == "net") TextButton(onClick = { mode = "top" }) { Text("戻る") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}
+
+@Composable
+private fun SearchSection(title: String, onMore: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onMore != null) Modifier.clickable { onMore() } else Modifier).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Theme.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (onMore != null) Icon(Icons.Filled.ChevronRight, null, tint = Theme.ink.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+private fun SearchCard(title: String, sub: String, round: Boolean, onLong: () -> Unit, onClick: () -> Unit, art: @Composable (Modifier) -> Unit) {
+    val shape = if (round) CircleShape else RoundedCornerShape(8.dp)
+    Column(
+        Modifier.width(112.dp).vitaPress(RoundedCornerShape(8.dp), 0.25f, onLongClick = onLong, onClick = onClick).padding(2.dp),
+        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
+        art(Modifier.size(108.dp).clip(shape))
+        Spacer(Modifier.height(4.dp))
+        Text(title, color = Theme.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (sub.isNotBlank()) Text(sub, color = Theme.ink.copy(alpha = 0.65f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private class SongIdx(val song: Song, val title: String, val all: String)
+
+@Composable
+private fun SearchScreen(
+    lib: Library,
+    playingId: Long?,
+    onPlay: (List<Song>, Int) -> Unit,
+    onSongLong: (Song) -> Unit,
+    onAllSongs: (List<Song>, String) -> Unit,
+    onAlbum: (AlbumItem) -> Unit,
+    onAlbumLong: (AlbumItem) -> Unit,
+    onArtist: (ArtistItem) -> Unit,
+    onArtistLong: (ArtistItem) -> Unit,
+) {
+    var q by rememberSaveable { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (e: Throwable) { } }
+    val songIdx = remember(lib) {
+        lib.allSongs.map { s ->
+            SongIdx(
+                s, normQ(s.title + " " + s.sortTitle),
+                normQ(listOf(s.title, s.sortTitle, s.artist, s.albumArtist, s.album, s.sortArtist, s.sortAlbumArtist, s.sortAlbum, s.sortGroup).joinToString(" ")),
+            )
+        }
+    }
+    val albumIdx = remember(lib) { lib.albums.map { it to normQ(it.name + " " + it.sortKey + " " + it.artist) } }
+    val artistIdx = remember(lib) {
+        val trackArtists = lib.songs.groupBy { it.group }.mapValues { (_, l) -> l.map { it.artist }.distinct().joinToString(" ") }
+        lib.artists.map { it to normQ(it.name + " " + it.sortKey + " " + (trackArtists[it.name] ?: "")) }
+    }
+    val tokens = remember(q) { normQ(q).split(' ', '\u3000').filter { it.isNotBlank() } }
+    val songs = remember(tokens, songIdx) {
+        if (tokens.isEmpty()) emptyList() else {
+            val hit = songIdx.filter { x -> tokens.all { x.all.contains(it) } }
+            (hit.filter { x -> tokens.all { x.title.contains(it) } } + hit.filter { x -> !tokens.all { x.title.contains(it) } }).map { it.song }
+        }
+    }
+    val albums = remember(tokens, albumIdx) { if (tokens.isEmpty()) emptyList() else albumIdx.filter { (_, h) -> tokens.all { h.contains(it) } }.map { it.first } }
+    val artists = remember(tokens, artistIdx) { if (tokens.isEmpty()) emptyList() else artistIdx.filter { (_, h) -> tokens.all { h.contains(it) } }.map { it.first } }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("検索")
+        OutlinedTextField(
+            value = q, onValueChange = { q = it }, singleLine = true,
+            placeholder = { Text("曲・アルバム・アーティスト", color = Theme.ink.copy(alpha = 0.5f)) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Theme.ink) },
+            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, null, tint = Theme.ink) } },
+            textStyle = TextStyle(color = Theme.ink, fontSize = 16.sp),
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Theme.ink, unfocusedTextColor = Theme.ink, cursorColor = Theme.ink,
+                focusedBorderColor = Theme.ink.copy(alpha = 0.8f), unfocusedBorderColor = Theme.wash(0.35f),
+                focusedContainerColor = Theme.wash(0.10f), unfocusedContainerColor = Theme.wash(0.10f),
+            ),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).focusRequester(focus),
+        )
+        VitaList {
+            if (tokens.isEmpty()) {
+                item { Text("曲名・アルバム名・アーティスト名で検索できます (ひらがな/カタカナ/読みもOK)", color = Theme.ink.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(20.dp)) }
+            } else if (songs.isEmpty() && albums.isEmpty() && artists.isEmpty()) {
+                item { Text("見つかりませんでした", color = Theme.ink.copy(alpha = 0.6f), fontSize = 14.sp, modifier = Modifier.padding(20.dp)) }
+            }
+            if (songs.isNotEmpty()) {
+                item(key = "hs") {
+                    SearchSection("トップソング", if (songs.size > 5) ({ onAllSongs(songs, "「${q.trim()}」の曲 (${songs.size})") }) else null)
+                }
+                itemsIndexed(songs.take(5), key = { i, s -> "s$i-${s.id}" }) { i, s ->
+                    VitaRow(
+                        index = i, title = s.title, subtitle = s.artist + " / " + s.album, highlighted = s.id == playingId,
+                        onLongClick = { onSongLong(s) }, onClick = { onPlay(songs, i) },
+                    ) { Art(s, 160, Modifier.size(56.dp)) }
+                }
+                if (songs.size > 5) item(key = "sm") {
+                    Text(
+                        "すべての曲を見る (${songs.size})", color = Theme.ink, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { onAllSongs(songs, "「${q.trim()}」の曲 (${songs.size})") }.padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            if (albums.isNotEmpty()) {
+                item(key = "ha") { SearchSection("アルバム") }
+                item(key = "la") {
+                    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(albums.take(30), key = { it.albumId }) { al ->
+                            SearchCard(al.name, al.artist, false, { onAlbumLong(al) }, { onAlbum(al) }) { m -> Art(al.rep, 300, m) }
+                        }
+                    }
+                }
+            }
+            if (artists.isNotEmpty()) {
+                item(key = "hr") { SearchSection("アーティスト") }
+                item(key = "lr") {
+                    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(artists.take(30), key = { it.name }) { a ->
+                            SearchCard(a.name, stringResource(R.string.count_song, a.songCount), true, { onArtistLong(a) }, { onArtist(a) }) { m -> ArtistArt(a, 300, m) }
+                        }
+                    }
                 }
             }
         }
