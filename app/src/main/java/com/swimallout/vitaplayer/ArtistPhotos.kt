@@ -21,7 +21,7 @@ import java.security.MessageDigest
 data class PhotoCandidate(val thumb: String, val full: String, val label: String)
 
 /**
- * アーティスト写真 (アー写)。アーティスト名ごとに filesDir/artist_photos/<hash>.jpg に保存する。
+ * アーティスト写真 (アーティスト画像)。アーティスト名ごとに filesDir/artist_photos/<hash>.jpg に保存する。
  * 登録方法は、端末の画像から選ぶ・ネットで探す の2つ。
  * ネット検索は Convx の「ネットで探して端末に保存」と同じ作りで、公開API (Deezer / iTunes Search) だけを使う。
  */
@@ -142,5 +142,50 @@ object ArtistPhotos {
             }
         }
         out
+    }
+
+    /** アルバムのジャケット候補 (iTunes Search API)。 */
+    suspend fun searchCovers(query: String): List<PhotoCandidate> = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val out = ArrayList<PhotoCandidate>()
+        getJson("https://itunes.apple.com/search?term=$q&entity=album&limit=24&country=JP")?.optJSONArray("results")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val a = o.optString("artworkUrl100")
+                if (a.isBlank()) continue
+                out += PhotoCandidate(
+                    a.replace("100x100bb", "300x300bb"), a.replace("100x100bb", "1200x1200bb"),
+                    o.optString("artistName") + " / " + o.optString("collectionName"),
+                )
+            }
+        }
+        out
+    }
+
+    private fun tagCoverFile(ctx: Context) = File(ctx.cacheDir, "tagcover.jpg")
+
+    private fun saveCover(ctx: Context, bmp: Bitmap): File {
+        val maxSide = 1200
+        val sc = maxSide.toFloat() / maxOf(bmp.width, bmp.height)
+        val out = if (sc < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * sc).toInt(), (bmp.height * sc).toInt(), true) else bmp
+        val f = tagCoverFile(ctx)
+        f.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        return f
+    }
+
+    /** タグ編集で使うジャケット画像を、端末の画像から用意する。 */
+    suspend fun coverFromUri(ctx: Context, uri: Uri): File? = withContext(Dispatchers.IO) {
+        try {
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+            decodeBytes(bytes)?.let { saveCover(ctx, it) }
+        } catch (e: Throwable) { null }
+    }
+
+    /** ネットの画像から用意する。 */
+    suspend fun coverFromUrl(ctx: Context, url: String): File? = withContext(Dispatchers.IO) {
+        try {
+            val bytes = download(url) ?: return@withContext null
+            decodeBytes(bytes)?.let { saveCover(ctx, it) }
+        } catch (e: Throwable) { null }
     }
 }

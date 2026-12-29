@@ -57,7 +57,7 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         player.volume = 1f
-        // ビットパーフェクト: 曲のサンプリングレートに合わせて USB 機器の出力形式を設定する
+        // Bit-perfect: 曲のサンプリングレートに合わせて USB 機器の出力形式を設定する
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioInputFormatChanged(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
@@ -68,10 +68,11 @@ class PlaybackService : MediaSessionService() {
             }
         })
         BitPerfect.watchDevices(this)
-        // 直結のあいだは、機器を確保した瞬間に Android が「イヤホンが抜けた」と判断して止めてしまうので、その自動停止を切る
+        // DAC Directのあいだは、機器を確保した瞬間に Android が「イヤホンが抜けた」と判断して止めてしまうので、その自動停止を切る
         UsbDac.onClaimChanged = { claimed -> player.setHandleAudioBecomingNoisy(!claimed) }
         UsbDac.onLost = { player.pause(); UiSettings.usbDirect = false }
 
+        HistoryRecorder(applicationContext, player)
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // 再生できない形式のとき、無音のまま止まらないように知らせてスキップする

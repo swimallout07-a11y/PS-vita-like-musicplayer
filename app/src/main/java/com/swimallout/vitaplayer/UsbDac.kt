@@ -20,13 +20,13 @@ object UsbDac {
     var status by mutableStateOf("")
         private set
 
-    /** いま直結で出力しているときの説明 (例: 44100Hz / 16bit)。していなければ空。 */
+    /** いまDAC Directで出力しているときの説明 (例: 44100Hz / 16bit)。していなければ空。 */
     var activeDesc by mutableStateOf("")
         private set
     @Volatile var activeHandle: Long = 0L
     @Volatile var activeInfo: String = ""
 
-    /** 直結で機器を確保 / 返したときに呼ぶ (自動停止の切り替え用)。メインスレッドで動く。 */
+    /** DAC Directで機器を確保 / 返したときに呼ぶ (自動停止の切り替え用)。メインスレッドで動く。 */
     var onClaimChanged: ((Boolean) -> Unit)? = null
     /** 機器が外れたなど、通信が切れたときに呼ぶ (再生を止める用)。 */
     var onLost: (() -> Unit)? = null
@@ -42,7 +42,7 @@ object UsbDac {
     /** いまの状態 (診断用): 速度, 1秒あたりのパケット数, 乱れ, 誤り など */
     fun diag(h: Long): String = try {
         val v = UsbNative.nStats(h)
-        "速度${v[0]} ${v[1]}pps 音切れ${v[3]} 転送誤り${v[4]}(${v[5]}) errno${v[6]}\n$activeInfo"
+        "速度${v[0]} ${v[1]}pps Underruns ${v[3]} 転送エラー${v[4]}(${v[5]}) errno${v[6]}\n$activeInfo"
     } catch (_: Throwable) { "" }
 
     private const val ACTION_PERMISSION = "com.swimallout.vitaplayer.USB_PERMISSION"
@@ -92,7 +92,7 @@ object UsbDac {
         um.requestPermission(d, pi)
     }
 
-    /** USB オーディオ機器がつながっているか (ホームの直結スイッチの表示用)。 */
+    /** USB オーディオ機器がつながっているか (ホームのDAC Directスイッチの表示用)。 */
     var connected by mutableStateOf(false)
         private set
 
@@ -113,7 +113,7 @@ object UsbDac {
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 refreshConnected(app)
-                // イヤホンを外したら、直結はオフにする (次に使うときは、手動でオンにする)
+                // イヤホンを外したら、DAC Directはオフにする (次に使うときは、手動でオンにする)
                 if (!connected && UiSettings.usbDirect) { UiSettings.usbDirect = false; UiSettings.save() }
                 refreshStatus(app)
             }
@@ -122,7 +122,7 @@ object UsbDac {
         refreshConnected(app)
     }
 
-    /** 直結のオン・オフ。オンにするときは、いきなり大きな音が出ないよう、音量を 0 (ミュート) にする。 */
+    /** DAC Directのオン・オフ。オンにするときは、いきなり大きな音が出ないよう、音量を 0 (ミュート) にする。 */
     fun setDirect(ctx: Context, on: Boolean) {
         if (on && !UiSettings.usbDirect) UiSettings.appVolume = 0f
         UiSettings.usbDirect = on
@@ -133,12 +133,12 @@ object UsbDac {
     fun refreshStatus(ctx: Context) {
         status = when {
             !UiSettings.usbDirect -> ""
-            !UsbNative.ensureLoaded() -> "この端末では USB 直結を使えません"
+            !UsbNative.ensureLoaded() -> "この端末では USB DAC Directを使えません"
             else -> {
                 val d = findDevice(ctx)
                 if (d == null) "USB オーディオ機器がつながっていません"
                 else if (!hasPermission(ctx)) "${d.productName ?: "USB機器"}: 使う許可が必要です (「許可を求める」を押してください)"
-                else "${d.productName ?: "USB機器"}: 使えます。曲を再生すると、直結で出力します"
+                else "${d.productName ?: "USB機器"}: 使えます。曲を再生すると、DAC Directで出力します"
             }
         }
     }
@@ -242,7 +242,7 @@ object UsbDac {
     }
 
     fun open(ctx: Context, rate: Int, wantBits: Int): Out? {
-        if (!UsbNative.ensureLoaded()) { status = "この端末では USB 直結を使えません"; return null }
+        if (!UsbNative.ensureLoaded()) { status = "この端末では USB DAC Directを使えません"; return null }
         val app = ctx.applicationContext
         val um = app.getSystemService(Context.USB_SERVICE) as UsbManager
         val dev = findDevice(app) ?: run { status = "USB オーディオ機器がつながっていません"; return null }
@@ -300,7 +300,7 @@ object UsbDac {
                 val frameBytes = a.subslot * 2
                 val h = UsbNative.nOpen(conn.fileDescriptor, a.epAddr, a.maxPacket, a.interval, rate, frameBytes, 400)
                 if (h == 0L) { conn.releaseInterface(intf); last = "出力を開始できません"; continue }
-                val desc = "$name: 直結で出力中 (${rate}Hz / ${a.bitRes}bit)"
+                val desc = "$name: DAC Directで出力中 (${rate}Hz / ${a.bitRes}bit)"
                 status = desc
                 activeDesc = "${rate}Hz / ${a.bitRes}bit"
                 activeInfo = "alt${a.alt} スロット${a.subslot}B/${a.bitRes}bit 最大${a.maxPacket}B 間隔${a.interval} クロック${clockUsed} 機器のレート${if (curRate > 0) curRate.toString() else "不明"} 端子${a.termLink} UAC${if (a.uac2) 2 else 1}"
@@ -310,9 +310,9 @@ object UsbDac {
                 return Out(conn, intf, zero, acIntf, h, a.subslot, a.bitRes, rate, 2, desc)
             }
             try { acIntf?.let { conn.releaseInterface(it) } } catch (_: Throwable) {}
-            status = "$name: 直結にできませんでした ($last)"
+            status = "$name: DAC Directにできませんでした ($last)"
         } catch (e: Throwable) {
-            status = "USB 直結にできませんでした"
+            status = "USB DAC Directにできませんでした"
         }
         try { conn.close() } catch (_: Throwable) {}
         return null

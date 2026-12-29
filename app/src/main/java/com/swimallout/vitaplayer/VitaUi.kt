@@ -143,6 +143,10 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.focus.focusRequester
@@ -227,6 +231,8 @@ sealed interface Screen {
     data object Menu : Screen
     data object Artists : Screen
     data object Search : Screen
+    data object Formats : Screen
+    data object History : Screen
     data class SongList(val ids: List<Long>, val title: String) : Screen
     data class Albums(val artist: String?, val title: String, val byTrack: Boolean = false) : Screen
     data class Songs(val artist: String?, val albumId: Long?, val title: String, val byTrack: Boolean = false) : Screen
@@ -244,7 +250,7 @@ sealed interface Screen {
 private val LocalRowDelay = compositionLocalOf { 300 }
 private val LocalSeenRows = compositionLocalOf { mutableSetOf<Int>() }
 
-/** いまの音の出力先を、再生画面の下の真ん中に小さく表示する。直結のときは押すと詳細が出る。 */
+/** いまの音の出力先を、再生画面の下の真ん中に小さく表示する。DAC Directのときは押すと詳細が出る。 */
 @Composable
 private fun OutputLabel(modifier: Modifier) {
     val octx = LocalContext.current
@@ -271,10 +277,10 @@ private fun OutputLabel(modifier: Modifier) {
     }
     val direct = UsbDac.activeDesc.isNotEmpty()
     val text = when {
-        direct -> "USB直結  ${UsbDac.activeDesc}"
+        direct -> "USB DAC Direct  ${UsbDac.activeDesc}"
         UiSettings.bitPerfect && BitPerfect.status.contains("出力中") ->
-            "USB ビットパーフェクト  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
-        UiSettings.usbDirect && UsbDac.status.isNotEmpty() -> "$route\n直結できていません: ${UsbDac.status}"
+            "USB Bit-perfect  " + BitPerfect.status.substringAfter("(", "").substringBefore(")")
+        UiSettings.usbDirect && UsbDac.status.isNotEmpty() -> "$route\nDAC Directできていません: ${UsbDac.status}"
         else -> route
     }
     if (text.isNotBlank()) {
@@ -295,14 +301,14 @@ private fun OutputLabel(modifier: Modifier) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (direct) {
-                        Text("USB直結  ${UsbDac.activeDesc}", fontSize = 15.sp)
+                        Text("USB DAC Direct  ${UsbDac.activeDesc}", fontSize = 15.sp)
                         if (d.isNotBlank()) Text(d, fontSize = 12.sp, color = Color.Gray)
                     } else {
                         Text(if (text.isNotBlank()) text else route, fontSize = 15.sp)
                     }
                     if (UsbDac.connected) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("USB直結", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text("USB DAC Direct", fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Switch(
                                 checked = UiSettings.usbDirect,
                                 onCheckedChange = { UsbDac.setDirect(octx, it) },
@@ -318,7 +324,7 @@ private fun OutputLabel(modifier: Modifier) {
     }
 }
 
-/** 直結のときの音量の表示。リキッドグラス風。触ると、バーが少し太くなる。つまみを動かして調整できる。 */
+/** DAC Directのときの音量の表示。リキッドグラス風。触ると、バーが少し太くなる。つまみを動かして調整できる。 */
 @Composable
 private fun VolumeBar(modifier: Modifier = Modifier) {
     val p = UiSettings.appVolume
@@ -383,7 +389,7 @@ private fun VolumeBar(modifier: Modifier = Modifier) {
     }
 }
 
-/** 再生画面以外で、直結の音量を変えたとき (音量ボタンなど) だけ、下に少しの間出す。 */
+/** 再生画面以外で、DAC Directの音量を変えたとき (音量ボタンなど) だけ、下に少しの間出す。 */
 @Composable
 private fun VolumeHud(onPlayer: Boolean, modifier: Modifier) {
     var show by remember { mutableStateOf(false) }
@@ -501,6 +507,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     var anchorReady by remember { mutableStateOf(false) }
     var slideVal by remember { mutableFloatStateOf(0f) }
     var flipped by remember { mutableStateOf(false) }
+    var lyricsOpen by remember { mutableStateOf(false) }
     val entries = state.entries
     val frontV = anchor + slideVal.roundToInt()
     val frontSong = entries.firstOrNull { it.v == frontV }?.let { library?.byId?.get(it.id) } ?: current
@@ -534,8 +541,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         anchor = t
         slideVal = 0f
     }
-    LaunchedEffect(state.mediaId) { flipped = false }
-    LaunchedEffect(screen) { if (screen != Screen.Player) flipped = false }
+    LaunchedEffect(state.mediaId) { flipped = false; lyricsOpen = false }
+    LaunchedEffect(screen) { if (screen != Screen.Player) { flipped = false; lyricsOpen = false } }
+    val lyricsP by animateFloatAsState(if (lyricsOpen && screen == Screen.Player) 1f else 0f, tween(850, easing = FastOutSlowInEasing), label = "lyrics")
+    BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
+    val sleepAtNow by pc.sleepAt.collectAsState()
     val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
     val infoCache = remember { mutableStateMapOf<Long, List<Pair<String, String>>>() }
     LaunchedEffect(current?.id, flipped) {
@@ -644,6 +654,21 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
     }
     fun openArtist(song: Song) = pickArtist(song) { name, byTrack -> push(Screen.Albums(name, name, byTrack)) }
+    fun sleepMenu() {
+        showMenu(listOf("オフ" to { pc.setSleepTimer(0) }) + listOf(15, 30, 60, 90).map { m -> "${m}分" to { pc.setSleepTimer(m) } })
+    }
+    fun playerMenu() {
+        val sg = current ?: return
+        val at = pc.sleepAt.value
+        val sl = if (at > 0L) " (" + java.text.SimpleDateFormat("HH:mm", Locale.JAPAN).format(java.util.Date(at)) + " に停止)" else ""
+        showMenu(
+            listOf<Pair<String, () -> Unit>>(
+                "プレイリストに追加" to { addToPlaylist(listOf(sg)) },
+                "タグを編集" to { push(Screen.TagEdit(listOf(sg.id), sg.title)) },
+                "スリープタイマー$sl" to { sleepMenu() },
+            )
+        )
+    }
     fun showSong(song: Song) = showMenu(
         listOf<Pair<String, () -> Unit>>(
             "次に再生" to { playNextToast(listOf(song)) },
@@ -727,6 +752,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                             else -> when (scr) {
                                 Screen.Menu -> MenuScreen(
                                     onSearch = { push(Screen.Search) },
+                                    onFormats = { push(Screen.Formats) },
+                                    onHistory = { push(Screen.History) },
                                     onArtists = { push(Screen.Artists) },
                                     onAlbums = { push(Screen.Albums(null, albumsLabel)) },
                                     onSongs = { push(Screen.Songs(null, null, songsLabel)) },
@@ -738,12 +765,19 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 )
                                 Screen.Artists -> ArtistsScreen(
                                     lib,
-                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アー写を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アーティスト画像を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                 ) { a -> push(Screen.Albums(a.name, a.name)) }
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
                                     onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
+                                )
+                                Screen.Formats -> FormatsScreen(lib) { name, list -> push(Screen.SongList(list.map { it.id }, "$name (${list.size})")) }
+                                Screen.History -> HistoryScreen(
+                                    lib, state.mediaId,
+                                    onPlay = { l, i -> pc.playQueue(l, i); push(Screen.Player) },
+                                    onSongLong = { sg -> showSong(sg) },
+                                    onArtist = { name -> push(Screen.Albums(name, name)) },
                                 )
                                 Screen.Search -> SearchScreen(
                                     lib, state.mediaId,
@@ -753,7 +787,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                     onAlbum = { al -> push(Screen.Songs(null, al.albumId, al.name)) },
                                     onAlbumLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, al.albumId, al.name)) })) },
                                     onArtist = { a -> push(Screen.Albums(a.name, a.name)) },
-                                    onArtistLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アー写を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } })) },
+                                    onArtistLong = { a -> val ss = lib.songsOf(a.name, null); groupMenu(ss, listOf("曲を一覧表示" to { push(Screen.Songs(a.name, null, a.name)) }, "アーティスト画像を登録" to { dialogContent = { d -> ArtistPhotoDialog(a.name, d) } })) },
                                 )
                                 is Screen.SongList -> {
                                     val list = remember(lib, scr) { scr.ids.mapNotNull { lib.byId[it] } }
@@ -785,7 +819,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         val ss = lib.songsOf(null, sg.albumId)
                                         groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, sg.albumId, sg.album)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }))
                                     },
-                                    onAddPlaylist = { sg -> showAdd(sg) },
+                                    lyricsOpen = lyricsOpen,
+                                    onLyrics = { if (!lyricsOpen) flipped = false; lyricsOpen = !lyricsOpen },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
                                 Screen.Queue -> QueueScreen(pc, state, lib)
@@ -981,19 +1016,19 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     // 正面 (pos=0) は画面と平行。左右に離れるほど奥へ傾く
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
                     val fade = (2.2f - ap).coerceIn(0f, 1f)
-                    val alpha = (1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)
                     val isCur = e.v == state.curV
+                    val alpha = ((1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)) * (if (isCur) 1f else 1f - lyricsP)
                     ArtWithReflection(
                         sg,
                         side = with(density) { sidePx.toDp() },
                         px = 480,
-                        tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) else 0f),
+                        tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) - 150f * lyricsP else 0f),
                         // 最小化したときは、ジャケットの右端を回転の軸にする
-                        pivotX = if (isCur) lerp(1f, 0.5f, p) else 0.5f,
+                        pivotX = if (isCur) lerp(lerp(1f, 0.5f, p), 0f, lyricsP) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
-                        attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
+                        attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) * (1f - lyricsP) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
                         dim = ((near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread + if (isCur) pauseDim else 0f).coerceAtMost(0.75f),
@@ -1004,6 +1039,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         waterAlpha = if (isCur && !simOn) (1f - pauseDim) * waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
+                        edgeTitle = sg.title,
+                        camScale = if (isCur) 1f + 2.5f * lyricsP else 1f,
                         modifier = Modifier
                             .zIndex(10f - ap)
                             .offset {
@@ -1016,6 +1053,16 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 this.alpha = alpha
                                 // 別バッファを使うと、傾いて大きく映った角が切り取られるため
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
+                            .graphicsLayer {
+                                // 歌詞を開くとき: 綴じ側 (左端) を軸にして、右へずらしながら少し小さくする
+                                if (isCur && lyricsP > 0.001f) {
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                                    val sc2 = lerp(1f, 0.92f, lyricsP)
+                                    scaleX = sc2
+                                    scaleY = sc2
+                                    translationX = lerp(0f, rootSize.width - with(density) { 12.dp.toPx() } - 0.92f * w - (cx - w / 2f), lyricsP)
+                                }
                             }
                             .then(
                                 // タップで再生画面、長押しで再生/一時停止
@@ -1057,10 +1104,25 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 }
             }
 
+            // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
+            if (lyricsP > 0.001f && current != null) {
+                val hx0 = cx - w / 2f
+                val pw = lerp(w, 0.92f * w, lyricsP)
+                val px0 = lerp(hx0, rootSize.width - with(density) { 12.dp.toPx() } - 0.92f * w, lyricsP)
+                LyricsPage(
+                    current, pc,
+                    Modifier
+                        .zIndex(9f)
+                        .offset { IntOffset(px0.roundToInt(), top.roundToInt()) }
+                        .size(with(density) { pw.toDp() })
+                        .graphicsLayer { alpha = (lyricsP * 10f).coerceIn(0f, 1f) },
+                )
+            }
+
             // ジャケットの上でのスワイプ
             //  縦画面: 左右=曲送り / 下=最小化 / 上=裏返してファイル情報
             //  横画面: 上=次の曲 / 下=前の曲 / 右=ファイル情報 / 左=戻る
-            if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f) {
+            if (screen == Screen.Player && !exiting && playerRect != null && p > 0.9f && !lyricsOpen && lyricsP < 0.01f) {
                 val stepPx by rememberUpdatedState(if (portrait) pr.width * 0.55f else pr.width * 0.5f)
                 val slopThreshold = with(density) { 72.dp.toPx() }
                 fun finish(axis: Int, tx: Float, ty: Float, vel: Float) {
@@ -1138,10 +1200,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         }
       }
       CompositionLocalProvider(LocalBackdrop provides fullBackdrop) {
+        if (screen == Screen.Player && !exiting && current != null) {
+            PlayerMenuButton(onClick = { playerMenu() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding())
+        }
         VolumeHud(onPlayer = screen == Screen.Player, modifier = Modifier.align(Alignment.BottomCenter))
         if (stack.size > 1 && !(exiting && stack.size == 2)) {
             BackButton(
-                onClick = { pop() },
+                onClick = { if (lyricsOpen) lyricsOpen = false else pop() },
                 onLongClick = { goHome() },
                 modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding(),
             )
@@ -1668,10 +1733,15 @@ private fun ArtWithReflection(
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
+    edgeTitle: String = "",
+    camScale: Float = 1f,
 ) {
     val bmp0 = rememberArt(song, px)
+    val avg = remember(bmp0) {
+        bmp0?.let { b -> try { Color(android.graphics.Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)) } catch (_: Throwable) { null } } ?: Color(0xFF555555)
+    }
     // 小さいほど遠近感が強い。設定で調整できる
-    val camDist = 14f / (0.5f + UiSettings.perspective * 1.5f)
+    val camDist = 14f / (0.5f + UiSettings.perspective * 1.5f) * camScale
     val spinBmp = rememberArt(spinSong, px)
     // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
     val showBack = kotlin.math.abs(spinY) > 90f && spinSong != null
@@ -1683,7 +1753,7 @@ private fun ArtWithReflection(
             rotationY = tilt
             rotationZ = rotZ
             cameraDistance = camDist * density
-        }
+        }.drawBehind { drawJacketEdge(tilt, side.toPx(), avg, edgeTitle) }
     ) {
       Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = camDist * density }) {
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
@@ -1700,7 +1770,7 @@ private fun ArtWithReflection(
             } else remember { mutableFloatStateOf(1f) }
             var ang = tilt + spinY
             if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
-            Art(
+            if (kotlin.math.abs(tilt) > 90f && spinSong == null) JacketBack(song, side, avg) else Art(
                 artSong, px,
                 Modifier.size(side).drawWithContent {
                     // ネオン: ジャケットと同じ傾きの中で描くので、縁がジャケットに沿って斜めになる
@@ -1923,7 +1993,7 @@ private fun BackButton(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, m
 // ---------------------------------------------------------------- 一覧画面
 
 @Composable
-private fun MenuScreen(onSearch: () -> Unit, onArtists: () -> Unit, onAlbums: () -> Unit, onSongs: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
+private fun MenuScreen(onSearch: () -> Unit, onSongs: () -> Unit, onArtists: () -> Unit, onAlbums: () -> Unit, onFormats: () -> Unit, onHistory: () -> Unit, onPlaylists: () -> Unit, onShuffleAll: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         val vctx = androidx.compose.ui.platform.LocalContext.current
         val ver = remember { try { "ver." + vctx.packageManager.getPackageInfo(vctx.packageName, 0).versionName } catch (e: Throwable) { "" } }
@@ -1935,7 +2005,7 @@ private fun MenuScreen(onSearch: () -> Unit, onArtists: () -> Unit, onAlbums: ()
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text("直結", color = Theme.ink, fontSize = 13.sp)
+                    Text("DAC Direct", color = Theme.ink, fontSize = 13.sp)
                     Switch(
                         checked = UiSettings.usbDirect,
                         onCheckedChange = { UsbDac.setDirect(vctx, it) },
@@ -1951,11 +2021,13 @@ private fun MenuScreen(onSearch: () -> Unit, onArtists: () -> Unit, onAlbums: ()
                 Icon(Icons.Filled.Search, "検索", tint = Theme.ink, modifier = Modifier.size(28.dp))
             }
         }
-        VitaRow(stringResource(R.string.artists), null, index = 0, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
-        VitaRow(stringResource(R.string.albums), null, index = 1, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
-        VitaRow(stringResource(R.string.songs), null, index = 2, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
-        VitaRow("プレイリスト", null, index = 3, onClick = onPlaylists) { MenuIcon(Icons.Filled.QueueMusic) }
-        VitaRow(stringResource(R.string.shuffle_all), null, index = 4, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
+        VitaRow(stringResource(R.string.songs), null, index = 0, onClick = onSongs) { MenuIcon(Icons.Filled.MusicNote) }
+        VitaRow(stringResource(R.string.artists), null, index = 1, onClick = onArtists) { MenuIcon(Icons.Filled.Person) }
+        VitaRow(stringResource(R.string.albums), null, index = 2, onClick = onAlbums) { MenuIcon(Icons.Filled.Album) }
+        VitaRow("フォーマット別", null, index = 3, onClick = onFormats) { MenuIcon(Icons.Filled.Audiotrack) }
+        VitaRow("履歴", null, index = 4, onClick = onHistory) { MenuIcon(Icons.Filled.History) }
+        VitaRow("プレイリスト", null, index = 5, onClick = onPlaylists) { MenuIcon(Icons.Filled.QueueMusic) }
+        VitaRow(stringResource(R.string.shuffle_all), null, index = 6, onClick = onShuffleAll) { MenuIcon(Icons.Filled.Shuffle) }
     }
 }
 
@@ -2262,7 +2334,8 @@ private fun PlayerScreen(
     onAlbum: (Song) -> Unit,
     onArtistLong: (Song) -> Unit,
     onAlbumLong: (Song) -> Unit,
-    onAddPlaylist: (Song) -> Unit,
+    lyricsOpen: Boolean,
+    onLyrics: () -> Unit,
 ) {
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
@@ -2346,7 +2419,7 @@ private fun PlayerScreen(
                 stringResource(R.string.repeat),
                 state.repeat != Player.REPEAT_MODE_OFF,
             ) { pc.cycleRepeat() }
-            ExtraButton(Icons.Filled.PlaylistAdd, "追加", false) { onAddPlaylist(face) }
+            ExtraButton(Icons.Filled.Lyrics, "歌詞", lyricsOpen) { onLyrics() }
         }
     }
 
@@ -2864,9 +2937,33 @@ private fun TagEditScreen(
             "disc" to common { if (it.discNo > 0) it.discNo.toString() else "" },
             "titleSort" to common { it.sortTitle }, "artistSort" to common { it.sortArtist },
             "albumArtistSort" to common { it.sortAlbumArtist }, "albumSort" to common { it.sortAlbum },
+            "cover" to "",
         )
     }
+    val tctx = LocalContext.current
+    val tscope = rememberCoroutineScope()
+    var coverStamp by remember { mutableIntStateOf(0) }
+    var coverNet by remember { mutableStateOf(false) }
     val vals = remember(songs) { mutableStateMapOf<String, String>().apply { putAll(init) } }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) tscope.launch {
+            val f = ArtistPhotos.coverFromUri(tctx, uri)
+            if (f != null) { vals["cover"] = f.path; coverStamp++ }
+            else android.widget.Toast.makeText(tctx, "画像を読み込めませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (coverNet) {
+        CoverNetDialog(
+            query = songs.first().let { it.album + " " + it.group },
+            onDismiss = { coverNet = false },
+        ) { url ->
+            tscope.launch {
+                val f = ArtistPhotos.coverFromUrl(tctx, url)
+                if (f != null) { vals["cover"] = f.path; coverStamp++ }
+                else android.widget.Toast.makeText(tctx, "画像を取得できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val singleOnly = setOf("title", "track", "titleSort")
     val changes = init.keys.filter { (single || it !in singleOnly) && vals[it] != init[it] }
         .associateWith { vals[it].orEmpty() }
@@ -2889,6 +2986,26 @@ private fun TagEditScreen(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 130.dp),
         ) {
             Text("保存すると音楽ファイルのタグを書き換えます (大事なファイルはバックアップを)", color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            SectionTitle("ジャケット")
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                val picked = vals["cover"].orEmpty()
+                val pbmp = remember(picked, coverStamp) { if (picked.isBlank()) null else android.graphics.BitmapFactory.decodeFile(picked) }
+                if (pbmp != null) {
+                    Image(bitmap = pbmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(96.dp).clip(RoundedCornerShape(6.dp)))
+                } else {
+                    Art(songs.first(), 300, Modifier.size(96.dp).clip(RoundedCornerShape(6.dp)))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, act) in listOf<Pair<String, () -> Unit>>(
+                        "端末の画像から選ぶ" to { coverPicker.launch(arrayOf("image/*")) },
+                        "ネットで探す" to { coverNet = true },
+                    )) {
+                        Text(label, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(50)).background(Theme.wash(0.20f)).clickable { act() }.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                    if (picked.isNotBlank()) Text("選び直しをやめる", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.clickable { vals["cover"] = "" }.padding(4.dp))
+                }
+            }
+            if (!single) Text("複数の曲を選んでいるので、すべての曲のジャケットが置き換わります", color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp)
             if (single) TagField("タイトル", vals["title"].orEmpty(), ph) { vals["title"] = it }
             TagField(
                 "アーティスト", vals["artist"].orEmpty(), ph,
@@ -3132,7 +3249,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
     }
     LaunchedEffect(section) { if (section == "usb") UsbDac.refreshStatus(sctx) }
     val titles = mapOf(
-        "usb" to "USB出力 (直結・ビットパーフェクト)", "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
+        "usb" to "USB出力 (DAC Direct・Bit-perfect)", "font" to "フォント", "theme" to "テーマカラー", "bgimage" to "背景画像", "glass" to "ガラスの質感", "player" to "再生画面の動作",
         "playerbg" to "再生画面の背景", "lamp" to "ジャケットの光", "neon" to "ネオン", "water" to "水面と波", "layout" to "ジャケットの配置", "sleep" to "スリープタイマー", "library" to "ライブラリ",
         "update" to "アップデート", "launch" to "起動アニメーション",
     )
@@ -3165,7 +3282,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                     CategoryRow("ライブラリ", "外すフォルダ・曲、見出し文字") { onOpen("library", "ライブラリ") }
                     CategoryRow("スリープタイマー", "決めた時間で再生を止める") { onOpen("sleep", "スリープタイマー") }
                     GroupHeader("音")
-                    CategoryRow("USB出力 (直結・ビットパーフェクト)", if (UiSettings.usbDirect) "直結: オン" else if (UiSettings.bitPerfect) "オン" else "USB DACへ音をそのまま送る") { onOpen("usb", "USB出力 (直結・ビットパーフェクト)") }
+                    CategoryRow("USB出力 (DAC Direct・Bit-perfect)", if (UiSettings.usbDirect) "DAC Direct: オン" else if (UiSettings.bitPerfect) "オン" else "USB DACへ音をそのまま送る") { onOpen("usb", "USB出力 (DAC Direct・Bit-perfect)") }
                     GroupHeader("アプリ")
                     CategoryRow("起動アニメーション", "起動時のめくる画面") { onOpen("launch", "起動アニメーション") }
                     CategoryRow("アップデート", "新しいバージョンを確認して入れる") { onOpen("update", "アップデート") }
@@ -3360,7 +3477,7 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
 
                 }
                 "usb" -> {
-                    SettingSwitch("USB直結 (Android のオーディオを通さず、DAC・イヤホン変換アダプタへ音を直接送ります。音量変更やレート変換が一切入りません。使っている間は、ほかのアプリの音は USB 機器から鳴りません)", UiSettings.usbDirect) {
+                    SettingSwitch("USB DAC Direct (Android のオーディオを通さず、DAC・イヤホン変換アダプタへ音を直接送ります。音量変更やレート変換が一切入りません。使っている間は、ほかのアプリの音は USB 機器から鳴りません)", UiSettings.usbDirect) {
                         UsbDac.setDirect(sctx, it)
                     }
                     if (UiSettings.usbDirect) {
@@ -3370,16 +3487,16 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
                                 .clickable { UsbDac.requestPermission(sctx) }
                                 .padding(horizontal = 16.dp, vertical = 9.dp)
                         ) { Text("許可を求める / 状態を更新", color = Color(0xFF2A1060), fontSize = 14.sp) }
-                        Text("直結のあいだは、イコライザーは効きません。止めたまま20秒たつと、機器を Android に返します。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                        Text("DAC Directのあいだは、イコライザーは効きません。アプリが前面になく止まっているときは、約5秒で機器を Android に返します (戻ると自動で再接続します)。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
                     }
-                    SettingSwitch("ビットパーフェクト出力 (USB DAC・イヤホン変換アダプタにつないだときだけ有効。Android 14 以降。音量やレート変換などの処理をせず、曲のデータをそのまま送ります。この間はイコライザーは効きません)", UiSettings.bitPerfect) {
+                    SettingSwitch("Bit-perfect出力 (USB DAC・イヤホン変換アダプタにつないだときだけ有効。Android 14 以降。音量やレート変換などの処理をせず、曲のデータをそのまま送ります。この間はイコライザーは効きません)", UiSettings.bitPerfect) {
                         UiSettings.bitPerfect = it; UiSettings.save(); BitPerfect.reapply(sctx)
                     }
                     if (BitPerfect.status.isNotEmpty()) Text(BitPerfect.status, color = Theme.ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
-                    SettingSlider("アプリの音量 (USB直結・ビットパーフェクトのときは、本体の音量が効かないので、ここで調整します。0dB が最大で、そのまま DAC へ送ります。小さくするほど、データを小さく計算して送ります。最初は小さめにして、少しずつ上げてください)", UiSettings.appVolume, 0f..1f, UiSettings.volumeLabel()) {
+                    SettingSlider("アプリの音量 (USB DAC Direct・Bit-perfectのときは、本体の音量が効かないので、ここで調整します。0dB が最大で、そのまま DAC へ送ります。小さくするほど、データを小さく計算して送ります。最初は小さめにして、少しずつ上げてください)", UiSettings.appVolume, 0f..1f, UiSettings.volumeLabel()) {
                         UiSettings.appVolume = it; UiSettings.save()
                     }
-                    Text("ほかのアプリの音は、ビットパーフェクトの間、USB 機器からは鳴らないことがあります。通知音なども同じです。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text("ほかのアプリの音は、Bit-perfectの間、USB 機器からは鳴らないことがあります。通知音なども同じです。", color = Theme.ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "font" -> {
                     Text(if (AppFont.family != null) "使用中のフォント: ${AppFont.name}" else "今は標準のフォントです。", color = Theme.ink, fontSize = 15.sp)
@@ -4046,7 +4163,7 @@ private fun VitaMenu(options: List<Pair<String, () -> Unit>>, anchor: Offset, on
     }
 }
 
-// ---------------------------------------------------------------- 検索・アー写
+// ---------------------------------------------------------------- 検索・アーティスト画像
 
 /** 検索用に正規化 (全角半角・大文字小文字・カタカナ/ひらがなをそろえる)。 */
 private fun normQ(s: String): String {
@@ -4056,7 +4173,7 @@ private fun normQ(s: String): String {
     return sb.toString()
 }
 
-/** アーティスト一覧用。アー写があればそれ、無ければ代表アルバムのジャケット。 */
+/** アーティスト一覧用。アーティスト画像があればそれ、無ければ代表アルバムのジャケット。 */
 @Composable
 private fun ArtistArt(a: ArtistItem, px: Int, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
@@ -4102,7 +4219,7 @@ private fun NetThumb(url: String, modifier: Modifier = Modifier) {
     else Box(modifier.background(Color(0x40FFFFFF)))
 }
 
-/** アー写の登録。端末の画像から選ぶ / ネットで探す / 削除。 */
+/** アーティスト画像の登録。端末の画像から選ぶ / ネットで探す / 削除。 */
 @Composable
 private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -4117,7 +4234,7 @@ private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
             busy = true
             val ok = ArtistPhotos.saveFromUri(ctx, name, uri)
             busy = false
-            toast(if (ok) "アー写を登録しました" else "画像を読み込めませんでした")
+            toast(if (ok) "アーティスト画像を登録しました" else "画像を読み込めませんでした")
             if (ok) onDismiss()
         }
     }
@@ -4130,7 +4247,7 @@ private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("アー写: $name", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text("アーティスト画像: $name", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             if (mode == "top") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4145,7 +4262,7 @@ private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
                     TextButton(onClick = { picker.launch(arrayOf("image/*")) }, enabled = !busy) { Text("端末の画像から選ぶ") }
                     TextButton(onClick = { mode = "net"; if (results == null) doSearch() }) { Text("ネットで探す") }
                     if (ArtistPhotos.has(ctx, name)) {
-                        TextButton(onClick = { ArtistPhotos.remove(ctx, name); onDismiss() }) { Text("アー写を削除") }
+                        TextButton(onClick = { ArtistPhotos.remove(ctx, name); onDismiss() }) { Text("アーティスト画像を削除") }
                     }
                     Text("ネット検索はDeezerとiTunesの公開APIを使います。写真の権利は各権利者にあります。個人利用の範囲でお使いください。", fontSize = 11.sp, color = Color.Gray)
                 }
@@ -4180,7 +4297,7 @@ private fun ArtistPhotoDialog(name: String, onDismiss: () -> Unit) {
                                             busy = true
                                             val ok = ArtistPhotos.saveFromUrl(ctx, name, c.full)
                                             busy = false
-                                            toast(if (ok) "アー写を登録しました" else "保存できませんでした")
+                                            toast(if (ok) "アーティスト画像を登録しました" else "保存できませんでした")
                                             if (ok) onDismiss()
                                         }
                                     },
@@ -4317,6 +4434,257 @@ private fun SearchScreen(
                         items(artists.take(30), key = { it.name }) { a ->
                             SearchCard(a.name, stringResource(R.string.count_song, a.songCount), true, { onArtistLong(a) }, { onArtist(a) }) { m -> ArtistArt(a, 300, m) }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- フォーマット別・履歴
+
+@Composable
+private fun FormatsScreen(lib: Library, onOpen: (String, List<Song>) -> Unit) {
+    val groups = remember(lib) {
+        lib.songs.groupBy { it.format.ifBlank { "その他" } }.entries.sortedByDescending { it.value.size }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header("フォーマット別")
+        VitaList {
+            itemsIndexed(groups, key = { _, g -> g.key }) { i, g ->
+                VitaRow(
+                    index = i, title = g.key, subtitle = "${g.value.size}曲",
+                    onClick = { onOpen(g.key, Gojuon.sorted(g.value) { it.sortTitle.ifBlank { it.title } }) },
+                ) { MenuIcon(Icons.Filled.Audiotrack) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryScreen(
+    lib: Library,
+    playingId: Long?,
+    onPlay: (List<Song>, Int) -> Unit,
+    onSongLong: (Song) -> Unit,
+    onArtist: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { PlayHistory.load(ctx) }
+    val plays = PlayHistory.all()
+    var mode by rememberSaveable { mutableIntStateOf(0) }
+    val recent = remember(plays, lib) { plays.asReversed().mapNotNull { p -> lib.byId[p.songId]?.let { it to p.at } } }
+    val songRank = remember(plays, lib) {
+        plays.groupingBy { it.songId }.eachCount().entries
+            .mapNotNull { (id, n) -> lib.byId[id]?.let { it to n } }
+            .sortedWith(compareByDescending<Pair<Song, Int>> { it.second }.thenBy { it.first.title })
+    }
+    val artistRank = remember(plays, lib) {
+        val m = HashMap<String, Int>()
+        for (p in plays) lib.byId[p.songId]?.let { m[it.group] = (m[it.group] ?: 0) + 1 }
+        m.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+    }
+    val repOf = remember(lib) { lib.artists.associateBy { it.name } }
+    val fmt = remember { java.text.SimpleDateFormat("M/d HH:mm", Locale.JAPAN) }
+    Column(Modifier.fillMaxSize()) {
+        Header("履歴")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((i, label) in listOf("履歴順", "再生回数順", "アーティスト").withIndex()) {
+                val sel = mode == i
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(if (sel) Lime else Theme.wash(0.20f))
+                        .clickable { mode = i }.padding(horizontal = 14.dp, vertical = 8.dp)
+                ) { Text(label, color = if (sel) Color(0xFF2A1060) else Theme.ink, fontSize = 14.sp) }
+            }
+        }
+        val empty = when (mode) { 0 -> recent.isEmpty(); 1 -> songRank.isEmpty(); else -> artistRank.isEmpty() }
+        if (empty) {
+            Text("まだ再生履歴がありません。曲を30秒ほど聴くと記録されます。", color = Theme.ink.copy(alpha = 0.7f), fontSize = 14.sp, modifier = Modifier.padding(20.dp))
+        }
+        VitaList {
+            when (mode) {
+                0 -> {
+                    val list = recent.map { it.first }
+                    itemsIndexed(recent.take(500), key = { i, r -> "h$i-${r.first.id}-${r.second}" }) { i, (s, at) ->
+                        VitaRow(
+                            index = i, title = s.title, subtitle = fmt.format(java.util.Date(at)) + "  " + s.artist,
+                            highlighted = s.id == playingId, onLongClick = { onSongLong(s) }, onClick = { onPlay(list, i) },
+                        ) { Art(s, 160, Modifier.size(56.dp)) }
+                    }
+                }
+                1 -> {
+                    val list = songRank.map { it.first }
+                    itemsIndexed(songRank.take(500), key = { _, r -> "c${r.first.id}" }) { i, (s, n) ->
+                        VitaRow(
+                            index = i, title = "${i + 1}. ${s.title}", subtitle = "${n}回  " + s.artist,
+                            highlighted = s.id == playingId, onLongClick = { onSongLong(s) }, onClick = { onPlay(list, i) },
+                        ) { Art(s, 160, Modifier.size(56.dp)) }
+                    }
+                }
+                else -> itemsIndexed(artistRank.take(500), key = { _, r -> "a${r.key}" }) { i, r ->
+                    VitaRow(
+                        index = i, title = "${i + 1}. ${r.key}", subtitle = "${r.value}回再生",
+                        onClick = { onArtist(r.key) },
+                    ) {
+                        val a = repOf[r.key]
+                        if (a != null) ArtistArt(a, 160, Modifier.size(56.dp)) else NumberBadge(i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CoverNetDialog(query: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var q by remember { mutableStateOf(query.trim()) }
+    var busy by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<PhotoCandidate>?>(null) }
+    fun doSearch() { scope.launch { busy = true; results = ArtistPhotos.searchCovers(q.trim()); busy = false } }
+    LaunchedEffect(Unit) { doSearch() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ジャケットをネットで探す") },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = q, onValueChange = { q = it }, singleLine = true, modifier = Modifier.weight(1f),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { doSearch() }),
+                    )
+                    TextButton(onClick = { doSearch() }, enabled = !busy) { Text("検索") }
+                }
+                Spacer(Modifier.height(8.dp))
+                val r = results
+                when {
+                    busy -> Text("読み込み中…", fontSize = 13.sp)
+                    r == null -> {}
+                    r.isEmpty() -> Text("見つかりませんでした。検索ワードを変えてください。", fontSize = 13.sp)
+                    else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                        modifier = Modifier.height(300.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(r.size) { i ->
+                            NetThumb(r[i].thumb, Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).clickable { onPick(r[i].full); onDismiss() })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}
+
+
+// ---------------------------------------------------------------- ジャケットの厚み・裏面・歌詞
+
+/** ジャケットの側面 (厚み)。傾いたとき、見えている側の縁に、ジャケットの色に馴染む色で曲名を入れる。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tiltDeg: Float, side: Float, avg: Color, title: String) {
+    val rad = Math.toRadians(tiltDeg.toDouble())
+    val sinT = kotlin.math.sin(rad).toFloat()
+    val cosT = kotlin.math.cos(rad).toFloat()
+    if (kotlin.math.abs(sinT) < 0.04f) return
+    val th = side * 0.05f
+    val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.3f)).coerceAtMost(th * 3.5f)
+    val left = sinT > 0f
+    val x0 = if (left) -wEdge else side
+    val base = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.5f)
+    val hi = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.15f)
+    drawRect(
+        Brush.horizontalGradient(if (left) listOf(base, hi) else listOf(hi, base), startX = x0, endX = x0 + wEdge),
+        topLeft = Offset(x0, 0f), size = androidx.compose.ui.geometry.Size(wEdge, side),
+    )
+    if (title.isNotBlank() && wEdge > 7f) {
+        drawIntoCanvas { c ->
+            val n = c.nativeCanvas
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(215, 255, 255, 255)
+                textSize = (wEdge * 0.62f).coerceAtMost(th * 0.8f)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            n.save()
+            n.clipRect(x0, 0f, x0 + wEdge, side)
+            n.translate(x0 + wEdge / 2f + paint.textSize * 0.35f, side * 0.04f)
+            n.rotate(90f)
+            val t = android.text.TextUtils.ellipsize(title, android.text.TextPaint(paint), side * 0.92f, android.text.TextUtils.TruncateAt.END).toString()
+            n.drawText(t, 0f, 0f, paint)
+            n.restore()
+        }
+    }
+}
+
+/** 開いたジャケットの裏面 (内側)。ジャケットの色をうすくした紙に、曲の情報を小さく印刷した感じ。 */
+@Composable
+private fun JacketBack(song: Song?, side: Dp, avg: Color) {
+    val paper = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.78f)
+    Box(Modifier.size(side).graphicsLayer { rotationY = 180f }.background(paper), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+            Text(song?.title.orEmpty(), color = Color(0xFF222222), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(4.dp))
+            Text(song?.artist.orEmpty(), color = Color(0xFF444444), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+/** 再生画面の右下のメニューボタン (戻るボタンと同じ形)。 */
+@Composable
+private fun PlayerMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .offset(x = 26.dp, y = 20.dp)
+            .size(92.dp)
+            .dropButton(46.dp, true, null, onClick),
+    ) {
+        Icon(Icons.Filled.Menu, "メニュー", tint = Color.White, modifier = Modifier.align(Alignment.Center).offset(x = (-13).dp, y = (-9).dp).size(32.dp))
+    }
+}
+
+@Composable
+private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
+    val ctx = LocalContext.current
+    var retry by remember(song.id) { mutableIntStateOf(0) }
+    val loaded by produceState<Pair<Boolean, Lyrics.Result?>>(false to null, song.id, retry) {
+        value = false to null
+        value = true to Lyrics.load(ctx, song, retryNet = retry > 0)
+    }
+    val colors = rememberGlowColors(song)
+    val paper = androidx.compose.ui.graphics.lerp(colors.firstOrNull() ?: Color(0xFF444444), Color.Black, 0.7f)
+    Box(modifier.clip(RoundedCornerShape(3.dp)).background(paper)) {
+        val res = loaded.second
+        when {
+            !loaded.first -> Text("歌詞を探しています…", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+            res == null -> Column(Modifier.align(Alignment.Center).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("歌詞が見つかりませんでした", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "ネットで再検索", color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            else -> {
+                val ls = rememberLazyListState()
+                val pos by produceState(0L, res) { while (res.synced) { value = pc.position(); delay(250) } }
+                val idx = if (res.synced) res.lines.indexOfLast { it.ms <= pos + 250 } else -1
+                LaunchedEffect(idx) { if (idx >= 0) ls.animateScrollToItem((idx - 2).coerceAtLeast(0)) }
+                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)) {
+                    itemsIndexed(res.lines) { i, l ->
+                        val cur = i == idx
+                        Text(
+                            l.text.ifBlank { " " },
+                            color = Color.White.copy(alpha = if (!res.synced || cur) 1f else 0.5f),
+                            fontSize = if (cur) 15.sp else 13.sp,
+                            fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.fillMaxWidth().then(if (res.synced) Modifier.clickable { pc.seekTo(l.ms) } else Modifier).padding(vertical = 3.dp),
+                        )
+                    }
+                    item {
+                        Text("歌詞: ${res.source}", color = Color.White.copy(alpha = 0.4f), fontSize = 10.sp, modifier = Modifier.padding(top = 12.dp))
                     }
                 }
             }

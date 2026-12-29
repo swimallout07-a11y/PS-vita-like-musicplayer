@@ -160,7 +160,7 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        // 再生の途中で直結をオン・オフしたら、いったん出力を作り直す (再生位置はそのまま)
+        // 再生の途中でDAC Directをオン・オフしたら、いったん出力を作り直す (再生位置はそのまま)
         if (UiSettings.usbDirect != wishDirect) {
             wishDirect = UiSettings.usbDirect
             throw AudioSink.WriteException(PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED, lastFormat ?: Format.Builder().build(), true)

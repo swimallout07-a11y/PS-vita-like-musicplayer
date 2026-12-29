@@ -360,6 +360,16 @@ object TagWriter {
                 val af = org.jaudiotagger.audio.AudioFileIO.read(tmp)
                 val tag = af.tagOrCreateAndSetDefault
                 for ((k, v) in changes) {
+                    if (k == "cover") {
+                        // ジャケット: v は画像ファイルのパス。いまの埋め込み画像を置き換える
+                        val img = File(v)
+                        if (img.exists()) {
+                            val art = org.jaudiotagger.tag.images.ArtworkFactory.createArtworkFromFile(img)
+                            try { tag.deleteArtworkField() } catch (_: Exception) {}
+                            tag.setField(art)
+                        }
+                        continue
+                    }
                     val fk = key(k) ?: continue
                     if (v.isBlank()) {
                         if (k != "title") try { tag.deleteField(fk) } catch (_: Exception) {}
@@ -381,6 +391,7 @@ object TagWriter {
             android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null) { _, _ -> latch.countDown() }
             try { latch.await(30, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}
         }
+        ArtLoader.clear()
         return Result(songs.size - failed.size, failed)
     }
 }

@@ -69,9 +69,9 @@ object UiSettings {
     var waveScale by mutableFloatStateOf(1f)        // 波の細かさ (大きいほど細かい波)
     var smoothGlow by mutableStateOf(false)         // 光・水面を60fpsで描く (既定は省電力の30fps)
     var lockAnim by mutableStateOf(true)            // 起動時に Vita 風のめくるロック画面を出す
-    var bitPerfect by mutableStateOf(false)            // USB DAC へビットパーフェクト出力
-    var usbDirect by mutableStateOf(false)             // USB DAC へ直結 (Android のオーディオを通さない)
-    // アプリ内の音量 (USB直結・ビットパーフェクトのとき、本体の音量が効かないので、ここで調整する)。0〜1 の位置。-70dB〜0dB に割り当てる。
+    var bitPerfect by mutableStateOf(false)            // USB DAC へBit-perfect出力
+    var usbDirect by mutableStateOf(false)             // USB DAC へDAC Direct (Android のオーディオを通さない)
+    // アプリ内の音量 (USB DAC Direct・Bit-perfectのとき、本体の音量が効かないので、ここで調整する)。0〜1 の位置。-70dB〜0dB に割り当てる。
     var appVolume by mutableFloatStateOf(0.5f)
     var lockWait by mutableFloatStateOf(0.5f)         // 自動でめくれるまでの時間 (秒)
     var glowOff by mutableFloatStateOf(0.10f)       // 停止中の明るさ (消したランタン)

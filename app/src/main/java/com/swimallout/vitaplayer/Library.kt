@@ -36,6 +36,8 @@ data class Song(
     val genre: String = "",
     val year: Int = 0,
     val discNo: Int = 0,
+    /** ファイル形式 (FLAC / MP3 / M4A ...)。 */
+    val format: String = "",
 ) {
     /** アーティスト一覧で使う名前。アルバムアーティスト優先、なければ曲のアーティスト。 */
     val group: String get() = albumArtist.ifBlank { artist }
@@ -88,6 +90,22 @@ object Gojuon {
 }
 
 object MusicRepository {
+    fun formatOf(name: String): String = when (val e = name.substringAfterLast('.', "").lowercase()) {
+        "flac" -> "FLAC"
+        "mp3" -> "MP3"
+        "m4a", "mp4", "m4b" -> "M4A (AAC / ALAC)"
+        "aac" -> "AAC"
+        "wav", "wave" -> "WAV"
+        "aif", "aiff", "aifc" -> "AIFF"
+        "ogg", "oga" -> "Ogg Vorbis"
+        "opus" -> "Opus"
+        "wma" -> "WMA"
+        "ape" -> "APE"
+        "dsf", "dff" -> "DSD"
+        "" -> "その他"
+        else -> e.uppercase()
+    }
+
     fun load(context: Context): List<Song> {
         val unknown = context.getString(R.string.unknown)
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
@@ -101,6 +119,7 @@ object MusicRepository {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.YEAR,
             if (android.os.Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.GENRE else null,
             MediaStore.Audio.Media.DATE_MODIFIED,
@@ -122,6 +141,7 @@ object MusicRepository {
             val iYear = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
             val iGenre = if (android.os.Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
             val iRel = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+            val iName = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             val iMod = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
             val iAA = if (hasAA) c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST) else -1
             val iDisc = if (android.os.Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER) else -1
@@ -145,6 +165,7 @@ object MusicRepository {
                     uri = ContentUris.withAppendedId(collection, id),
                     folder = c.getString(iRel).orEmpty(),
                     modified = c.getLong(iMod),
+                    format = formatOf(if (iName >= 0) c.getString(iName).orEmpty() else ""),
                     albumArtist = if (iAA >= 0) c.getString(iAA).orEmpty().let { if (it == MediaStore.UNKNOWN_STRING) "" else it.trim() } else "",
                 )
             }
@@ -203,6 +224,9 @@ object ArtLoader {
     private fun keyOf(albumId: Long, px: Int) = "v3_${UiSettings.artBlurLevel}_${albumId}_$px"
 
     fun peek(song: Song, px: Int): Bitmap? = cache.get(keyOf(song.albumId, px))
+
+    /** ジャケットを書き換えたあとなど、読み込み済みの画像を捨てる。 */
+    fun clear() { cache.evictAll() }
 
     /** 埋め込みの元画像 (正方形に切られていないもの) を読む。無ければ MediaStore のサムネイル。 */
     private fun fetch(context: Context, song: Song, px: Int): Bitmap? {

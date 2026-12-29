@@ -13,7 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 
 /**
- * ビットパーフェクト出力 (Android 14 以降 / USB の DAC・イヤホン変換アダプタ向け)。
+ * Bit-perfect出力 (Android 14 以降 / USB の DAC・イヤホン変換アダプタ向け)。
  * システムのミキサーによる音量変更・サンプリングレート変換・エフェクトを通さずに、曲のデータをそのまま USB 機器へ送る。
  * 端末や USB 機器が対応していないときは、何もせず今までどおり再生する。
  */
@@ -61,18 +61,18 @@ object BitPerfect {
             if (dev == null) { status = "USB 機器 (DAC やイヤホン変換アダプタ) がつながっていません"; return }
             val name = dev.productName?.toString().orEmpty()
             val supported = am.getSupportedMixerAttributes(dev).filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-            if (supported.isEmpty()) { status = "$name は、ビットパーフェクトに対応していません"; return }
-            if (lastRate <= 0) { status = "$name: ビットパーフェクトに対応。曲を再生すると有効になります"; return }
+            if (supported.isEmpty()) { status = "$name は、Bit-perfectに対応していません"; return }
+            if (lastRate <= 0) { status = "$name: Bit-perfectに対応。曲を再生すると有効になります"; return }
             val enc = androidEncoding(lastEnc)
             val pick = supported.firstOrNull { it.format.sampleRate == lastRate && it.format.encoding == enc }
                 ?: supported.firstOrNull { it.format.sampleRate == lastRate && it.format.encoding == AudioFormat.ENCODING_PCM_16BIT }
             if (pick == null) { status = "$name: この曲 (${lastRate}Hz) の形式には対応していません (通常の出力になります)"; return }
             val ok = am.setPreferredMixerAttributes(usage, dev, pick)
             if (ok) { applied = dev }
-            status = if (ok) "$name: ビットパーフェクトで出力中 (${pick.format.sampleRate}Hz / ${bits(pick.format.encoding)})"
-            else "$name: ビットパーフェクトにできませんでした (ほかのアプリが音を出していると失敗することがあります)"
+            status = if (ok) "$name: Bit-perfectで出力中 (${pick.format.sampleRate}Hz / ${bits(pick.format.encoding)})"
+            else "$name: Bit-perfectにできませんでした (ほかのアプリが音を出していると失敗することがあります)"
         } catch (e: Throwable) {
-            status = "ビットパーフェクトにできませんでした"
+            status = "Bit-perfectにできませんでした"
         }
     }
 
