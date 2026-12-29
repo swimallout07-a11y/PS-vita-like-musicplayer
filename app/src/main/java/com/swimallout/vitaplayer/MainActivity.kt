@@ -57,6 +57,16 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onStart() {
+        super.onStart()
+        UsbDac.setForeground(true)
+    }
+
+    override fun onStop() {
+        UsbDac.setForeground(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // 戻ってきたときにライブラリを再スキャンする

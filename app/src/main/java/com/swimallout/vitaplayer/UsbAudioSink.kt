@@ -33,6 +33,23 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     private var lastFormat: Format? = null
     private var rampFrames = 0L
 
+    init {
+        UsbDac.onForeground = { fg ->
+            if (usb) {
+                if (fg) {
+                    handler.removeCallbacks(idleClose)
+                    if (out == null && ensureOpen()) out?.let { UsbNative.nPaused(it.handle, !playing) }
+                } else if (!playing) scheduleIdle(3_000)
+            }
+        }
+    }
+
+    /** 前面にいないときだけ、止めてしばらくしたら機器を返す。 */
+    private fun scheduleIdle(ms: Long) {
+        handler.removeCallbacks(idleClose)
+        if (!UsbDac.foreground) handler.postDelayed(idleClose, ms)
+    }
+
     private fun inBytes(enc: Int) = when (enc) {
         C.ENCODING_PCM_16BIT -> 2
         C.ENCODING_PCM_24BIT -> 3
@@ -85,7 +102,7 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
     /** 止めたまま長く置いたら、機器を Android に返す (ほかのアプリの音が出せるように)。 */
     private fun closeForIdle() {
         val o = out ?: return
-        if (!usb) return
+        if (!usb || UsbDac.foreground) return
         val pos = if (started) positionUs() else C.TIME_UNSET
         val lostFrames = UsbNative.nBuffered(o.handle) / (o.subslot * 2)
         resumeBaseUs = if (pos != C.TIME_UNSET) pos + lostFrames * 1_000_000L / o.rate else -1L
@@ -113,8 +130,7 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
         playing = false
         if (!usb) { super.pause(); return }
         out?.let { UsbNative.nPaused(it.handle, true) }
-        handler.removeCallbacks(idleClose)
-        handler.postDelayed(idleClose, 20_000)
+        scheduleIdle(5_000)
     }
 
     override fun flush() {
@@ -127,8 +143,7 @@ class UsbAudioSink(private val ctx: Context, private val delegate: AudioSink) : 
         if (!usb) { super.reset(); return }
         out?.let { UsbNative.nFlush(it.handle) }
         started = false; inputEnded = false; rampFrames = 0
-        handler.removeCallbacks(idleClose)
-        handler.postDelayed(idleClose, 10_000)
+        scheduleIdle(10_000)
     }
 
     /** サービスを終えるときなど、すぐに機器を返す。 */

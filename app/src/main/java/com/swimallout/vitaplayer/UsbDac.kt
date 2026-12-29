@@ -32,6 +32,11 @@ object UsbDac {
     var onLost: (() -> Unit)? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     fun notifyClaim(on: Boolean) { main.post { onClaimChanged?.invoke(on) } }
+    /** アプリが前面にあるか。背景で止まっているときは、USB機器を Android に返す。 */
+    @Volatile var foreground = false
+        private set
+    var onForeground: ((Boolean) -> Unit)? = null
+    fun setForeground(on: Boolean) { foreground = on; main.post { onForeground?.invoke(on) } }
     fun notifyLost() { main.post { onLost?.invoke() } }
 
     /** いまの状態 (診断用): 速度, 1秒あたりのパケット数, 乱れ, 誤り など */
