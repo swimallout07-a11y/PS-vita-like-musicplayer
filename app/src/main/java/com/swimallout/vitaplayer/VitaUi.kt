@@ -1024,7 +1024,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         px = 480,
                         tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) - 150f * lyricsP else 0f),
                         // 最小化したときは、ジャケットの右端を回転の軸にする
-                        pivotX = if (isCur) lerp(lerp(1f, 0.5f, p), 0f, lyricsP) else 0.5f,
+                        pivotX = if (isCur) (if (lyricsP > 0f) 0f else lerp(1f, 0.5f, p)) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
@@ -1725,8 +1725,12 @@ private fun ArtWithReflection(
     camScale: Float = 1f,
 ) {
     val bmp0 = rememberArt(song, px)
-    val avg = remember(bmp0) {
-        bmp0?.let { b -> try { Color(android.graphics.Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)) } catch (_: Throwable) { null } } ?: Color(0xFF555555)
+    // ジャケットの左右の端のピクセルの平均色。側面をこの色にすると、絵のふちと自然につながる
+    val edgeCols = remember(bmp0) {
+        fun col(b: android.graphics.Bitmap, x: Int): Color = try {
+            Color(android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createBitmap(b, x, 0, 1, b.height), 1, 1, true).getPixel(0, 0))
+        } catch (_: Throwable) { Color(0xFF555555) }
+        bmp0?.let { b -> col(b, 0) to col(b, b.width - 1) } ?: (Color(0xFF555555) to Color(0xFF555555))
     }
     // 小さいほど遠近感が強い。設定で調整できる
     val camDist = 14f / (0.5f + UiSettings.perspective * 1.5f) * camScale
@@ -1741,7 +1745,7 @@ private fun ArtWithReflection(
             rotationY = tilt
             rotationZ = rotZ
             cameraDistance = camDist * density
-        }.drawBehind { drawJacketEdge(tilt, side.toPx(), avg) }
+        }.drawBehind { drawJacketEdge(tilt, side.toPx(), if (tilt > 0f) edgeCols.first else edgeCols.second) }
     ) {
       Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = camDist * density }) {
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
@@ -4433,11 +4437,21 @@ private fun SearchScreen(
 
 @Composable
 private fun FormatsScreen(lib: Library, onOpen: (String, List<Song>) -> Unit) {
-    val groups = remember(lib) {
-        lib.songs.groupBy { it.format.ifBlank { "その他" } }.entries.sortedByDescending { it.value.size }
+    val ctx = LocalContext.current
+    LaunchedEffect(lib) {
+        AudioInfoStore.ensureLoaded(ctx)
+        AudioInfoStore.scan(ctx, lib.songs)
+    }
+    val ver = AudioInfoStore.version
+    val groups = remember(lib, ver) {
+        lib.songs.groupBy { AudioInfoStore.label(it) }.entries
+            .sortedWith(compareBy<Map.Entry<String, List<Song>>> { AudioInfoStore.rank(it.key) }.thenByDescending { it.value.size })
     }
     Column(Modifier.fillMaxSize()) {
         Header("フォーマット別")
+        if (AudioInfoStore.progress.isNotEmpty()) {
+            Text(AudioInfoStore.progress, color = Theme.ink.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+        }
         VitaList {
             itemsIndexed(groups, key = { _, g -> g.key }) { i, g ->
                 VitaRow(
@@ -4582,18 +4596,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tilt
     val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.35f)).coerceAtMost(th * 4f)
     val left = sinT > 0f
     val x0 = if (left) -wEdge else side
-    val base = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.32f)
-    val dark = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.62f)
-    val hi = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.18f)
-    // 側面: 板の奥行き全体を、ひとつながりの面として塗る (表面側が明るく、裏面側が暗い)
+    // 絵に近い側は、ジャケットのふちの色そのまま。裏面に近づくほど少しずつ暗くする。
+    // 開いたとき (裏面が見えるとき) は、裏面が暗い絵なので、それに合わせて全体を暗くする
+    val k = if (kotlin.math.abs(tiltDeg) > 90f) 0.4f else 1f
+    val nearCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k)
+    val farCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k * 0.6f)
+    // 絵のある面に接している側 (左の縁なら x=0 側、右の縁なら x=side 側) から、反対側へ
     drawRect(
-        Brush.horizontalGradient(if (left) listOf(dark, base, hi) else listOf(hi, base, dark), startX = x0, endX = x0 + wEdge),
+        Brush.horizontalGradient(if (left) listOf(farCol, nearCol) else listOf(nearCol, farCol), startX = x0, endX = x0 + wEdge),
         topLeft = Offset(x0, 0f), size = androidx.compose.ui.geometry.Size(wEdge, side),
     )
-    // 表と裏のふちに細い線を入れて、1枚の厚い板だと分かるようにする
-    val line = maxOf(1f, side * 0.004f)
-    drawRect(hi.copy(alpha = 0.8f), Offset(if (left) x0 + wEdge - line else x0, 0f), androidx.compose.ui.geometry.Size(line, side))
-    drawRect(dark.copy(alpha = 0.9f), Offset(if (left) x0 else x0 + wEdge - line, 0f), androidx.compose.ui.geometry.Size(line, side))
 }
 
 /** 開いたジャケットの裏面 (内側)。ジャケットの絵を暗くしたもの。 */
@@ -4628,13 +4640,8 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
     }
     val colors = rememberGlowColors(song)
     val (paper, ink) = remember(colors) { lyricsColors(colors.firstOrNull() ?: Color(0xFF555555)) }
-    val body = androidx.compose.ui.graphics.lerp(paper, Color.Black, 0.45f)
     Box(
-        modifier.drawBehind {
-            // 台紙の厚み: 右と下に、少しずらした濃い板をのぞかせる
-            val t = size.width * 0.045f
-            drawRect(body, Offset(t, t), size)
-        }.clip(RoundedCornerShape(2.dp)).background(paper)
+        modifier.clip(RoundedCornerShape(2.dp)).background(paper)
     ) {
         val res = loaded.second
         when {
