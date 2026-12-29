@@ -36,6 +36,10 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.animation.core.animate
 import kotlin.math.abs
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -550,6 +554,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         label = "lyrics",
     )
     BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
+    val lyricsLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
     val sleepAtNow by pc.sleepAt.collectAsState()
     val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
     val infoCache = remember { mutableStateMapOf<Long, List<Pair<String, String>>>() }
@@ -1027,13 +1032,15 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         sg,
                         side = with(density) { sidePx.toDp() },
                         px = 480,
-                        tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) - 150f * lyricsP else 0f),
+                        tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) else 0f),
+                        open = if (isCur) 150f * lyricsP else 0f,
+                        pageLayer = if (isCur) lyricsLayer else null,
                         // 最小化したときは、ジャケットの右端を回転の軸にする
-                        pivotX = if (isCur) (if (lyricsP > 0f) 0f else lerp(1f, 0.5f, p)) else 0.5f,
+                        pivotX = if (isCur) lerp(1f, 0.5f, p) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
-                        attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) * (1f - lyricsP) else 1f,
+                        attachedAlpha = if (isCur) ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) else 1f,
                         waterGap = if (isCur) with(density) { (2f * gapPx).toDp() } else 0.dp,
                         // 奥のジャケットほど暗く沈ませて、奥行きを出す
                         dim = ((near * 0.35f + far * 0.10f).coerceAtMost(0.6f) * spread + if (isCur) pauseDim else 0f).coerceAtMost(0.75f),
@@ -1044,8 +1051,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         waterAlpha = if (isCur && !simOn) (1f - pauseDim) * waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
                         back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
-                        edgeTitle = sg.title,
-                        camScale = if (isCur) 1f + 8f * lyricsP else 1f,
                         modifier = Modifier
                             .zIndex(10f - ap)
                             .offset {
@@ -1102,13 +1107,17 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
             if (lyricsP > 0.001f && current != null) {
                 val hx0 = cx - w / 2f
+                // 歌詞のページ本体。画面には直接描かず、レイヤーに記録して、開いた本の台紙に貼る (反射にも映る)。
+                // 触っての操作 (スクロール・行タップ) は、この位置で受ける
                 LyricsPage(
                     current, pc,
                     Modifier
                         .zIndex(9.5f)
                         .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
                         .size(with(density) { w.toDp() })
-                        .graphicsLayer { alpha = (lyricsP * 10f).coerceIn(0f, 1f) },
+                        .drawWithContent {
+                            lyricsLayer.record(this, layoutDirection, IntSize(size.width.roundToInt(), size.height.roundToInt())) { this@drawWithContent.drawContent() }
+                        },
                 )
             }
 
@@ -1705,7 +1714,11 @@ private fun Modifier.vitaPress(
         }
 }
 
-/** 傾けたジャケット + 下にぼんやり消えていく反射 (本家の再生画面と同じ見た目)。 */
+/**
+ * ジャケット。正方形で薄い直方体 (本) として3Dで描く。
+ *  表紙の表: ジャケット / 表紙の裏: 暗くしたジャケット / 開いた中 (台紙): 歌詞 / 裏表紙: 曲情報。
+ * 左綴じ。表紙は左端を軸に open 度まで開く。足もとには、本全体の鏡像 (反射) が映る。
+ */
 @Composable
 private fun ArtWithReflection(
     song: Song?,
@@ -1726,118 +1739,265 @@ private fun ArtWithReflection(
     modifier: Modifier = Modifier,
     flip: Float = 0f,
     back: (@Composable () -> Unit)? = null,
-    edgeTitle: String = "",
+    open: Float = 0f,
+    pageLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
     camScale: Float = 1f,
 ) {
     val bmp0 = rememberArt(song, px)
-    // ジャケットの左右の端のピクセルの平均色。側面をこの色にすると、絵のふちと自然につながる
-    val edgeCols = remember(bmp0) {
+    val bmpSpin = rememberArt(spinSong, px)
+    // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
+    val showSpin = kotlin.math.abs(spinY) > 90f && spinSong != null
+    val artBmp = if (showSpin) bmpSpin else bmp0
+    val yawSpin = if (showSpin) spinY - 180f * (if (spinY > 0f) 1f else -1f) else spinY
+    // 側面の色: ジャケットの左右のふちの色
+    val edgeCols = remember(artBmp) {
         fun col(b: android.graphics.Bitmap, x: Int): Color = try {
             Color(android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createBitmap(b, x, 0, 1, b.height), 1, 1, true).getPixel(0, 0))
         } catch (_: Throwable) { Color(0xFF555555) }
-        bmp0?.let { b -> col(b, 0) to col(b, b.width - 1) } ?: (Color(0xFF555555) to Color(0xFF555555))
+        artBmp?.let { b -> col(b, 0) to col(b, b.width - 1) } ?: (Color(0xFF555555) to Color(0xFF555555))
     }
-    // 小さいほど遠近感が強い。設定で調整できる
-    val camDist = 14f / (0.5f + UiSettings.perspective * 1.5f) * camScale
-    val spinBmp = rememberArt(spinSong, px)
-    // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
-    val showBack = kotlin.math.abs(spinY) > 90f && spinSong != null
-    val bmp = if (showBack) spinBmp else bmp0
-    val artSong = if (showBack) spinSong else song
-    Column(
-        modifier.graphicsLayer {
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.5f)
-            rotationY = tilt
-            rotationZ = rotZ
-            cameraDistance = camDist * density
-        }.drawBehind { drawJacketEdge(tilt, side.toPx(), if (tilt > 0f) edgeCols.first else edgeCols.second) }
-    ) {
-      Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = camDist * density }) {
-       Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
-        if (flip <= 0.001f || back == null || showBack) {
-            // 傾いた面は、奥側を暗く・手前側を明るくして、板に厚みと奥行きがあるように見せる
-            val neonCol = neonColor.takeIf { it.alpha > 0f }
-            // ネオンが出ていないカバーでは、脈打つアニメーションを回さない (省電力)
-            val neonPulseState = if (neon > 0.01f) {
-                androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
-                    0.93f, 1f,
-                    androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
-                    label = "neonP",
-                )
-            } else remember { mutableFloatStateOf(1f) }
-            var ang = tilt + spinY
-            if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
-            if (kotlin.math.abs(tilt) > 90f && spinSong == null) JacketBack(song, side, px) else Art(
-                artSong, px,
-                Modifier.size(side).drawWithContent {
-                    // ネオン: ジャケットと同じ傾きの中で描くので、縁がジャケットに沿って斜めになる
-                    if (neon > 0.01f && neonCol != null) {
-                        val sz = size.width
-                        val hot = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
-                        val reach = sz * 0.20f * UiSettings.neonSpread
-                        val layers = 9
-                        for (i in layers downTo 1) {
-                            val f = i / layers.toFloat()
-                            val grow = reach * f
-                            val al = (0.50f * neon * neonPulseState.value * (1f - f) * (1f - f) + 0.02f * neon).coerceIn(0f, 0.85f)
-                            drawRoundRect(
-                                color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - f).copy(alpha = al),
-                                topLeft = Offset(-grow, -grow),
-                                size = androidx.compose.ui.geometry.Size(sz + grow * 2f, sz + grow * 2f),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + sz * 0.02f),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = reach / layers * 2.2f),
-                            )
-                        }
-                        drawRoundRect(
-                            color = hot.copy(alpha = (0.9f * neon * neonPulseState.value).coerceIn(0f, 1f)),
-                            topLeft = Offset(-1.5f, -1.5f),
-                            size = androidx.compose.ui.geometry.Size(sz + 3f, sz + 3f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(sz * 0.02f),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = sz * 0.012f),
-                        )
+    val neonCol = neonColor.takeIf { it.alpha > 0f }
+    // ネオンが出ていないカバーでは、脈打つアニメーションを回さない (省電力)
+    val neonPulseState = if (neon > 0.01f) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "neon").animateFloat(
+            0.93f, 1f,
+            androidx.compose.animation.core.infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "neonP",
+        )
+    } else remember { mutableFloatStateOf(1f) }
+    val density = LocalDensity.current
+    val sidePx = with(density) { side.roundToPx() }
+    val infoLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    // 歌詞・曲情報は中身が動くので、見えている間は毎フレーム描き直す
+    var tick by remember { mutableIntStateOf(0) }
+    val live = open > 0.5f || flip > 0.001f
+    LaunchedEffect(live) { if (live) while (true) withFrameNanos { tick++ } }
+    val camBase = 14f / (0.5f + UiSettings.perspective * 1.5f) * 0.69f * camScale
+
+    Column(modifier) {
+        Box(Modifier.size(side)) {
+            Canvas(Modifier.fillMaxSize()) {
+                @Suppress("UNUSED_VARIABLE") val tk = tick
+                val S = size.width
+                val t = S * 0.06f
+                val d = S * camBase
+                val pivX = pivotX * S
+                val flipDeg = flip * 180f
+                val light = floatArrayOf(-0.35f, -0.45f, 0.82f)
+
+                // 本の中の点 (x,y,z) を、軸 (ちょうつがい・回転軸) まわりに回して、視点の座標 (ピボット基準) にする
+                fun rot(x0: Float, y0: Float, z0: Float, front: Boolean, o: FloatArray) {
+                    var x = x0
+                    var y = y0
+                    var z = z0 - t
+                    if (front && open != 0f) {
+                        val r = Math.toRadians(-open.toDouble())
+                        val c = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+                        val nx = x * c + z * sn; val nz = -x * sn + z * c
+                        x = nx; z = nz
                     }
-                    drawContent()
-                    // ジャケット自体が光源: 絵が内側から明るく、ほんのり白く飛ぶ
-                    if (neon > 0.01f) {
-                        drawRect(Color.White.copy(alpha = (0.14f * neon).coerceAtMost(0.35f)), blendMode = BlendMode.Plus)
+                    x -= S / 2f
+                    y -= S / 2f
+                    if (yawSpin != 0f) {
+                        val r = Math.toRadians(yawSpin.toDouble())
+                        val c = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+                        val nx = x * c + z * sn; val nz = -x * sn + z * c
+                        x = nx; z = nz
                     }
-                    val k = (kotlin.math.abs(ang) / 60f).coerceIn(0f, 1f)
-                    if (k > 0.01f) {
-                        val farRight = ang > 0f
-                        val dark = Color.Black.copy(alpha = 0.55f * k)
-                        val lite = Color.White.copy(alpha = 0.16f * k)
-                        drawRect(Brush.horizontalGradient(if (farRight) listOf(lite, Color.Transparent, dark) else listOf(dark, Color.Transparent, lite)))
+                    if (flipDeg != 0f) {
+                        val r = Math.toRadians(flipDeg.toDouble())
+                        val c = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+                        val ny = y * c - z * sn; val nz = y * sn + z * c
+                        y = ny; z = nz
                     }
-                    if (dim > 0.01f) drawRect(Color.Black.copy(alpha = dim))
-                    drawRect(Color.White.copy(alpha = 0.16f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-                },
-            )
-        } else {
-            // クルっと回って裏面 (ファイル情報) を見せる
-            Box(
-                Modifier
-                    .size(side)
-                    .graphicsLayer {
-                        rotationX = flip * 180f
-                        cameraDistance = 16f * density
+                    x += S / 2f - pivX
+                    if (tilt != 0f) {
+                        val r = Math.toRadians(tilt.toDouble())
+                        val c = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+                        val nx = x * c + z * sn; val nz = -x * sn + z * c
+                        x = nx; z = nz
                     }
-            ) {
-                if (flip < 0.5f) {
-                    Art(song, px, Modifier.fillMaxSize())
-                } else {
-                    Box(Modifier.fillMaxSize().graphicsLayer { rotationX = 180f }) { back() }
+                    o[0] = x; o[1] = y; o[2] = z
                 }
+
+                // 面の定義: 4つの角 (読む向きに 左上・右上・右下・左下) と外向きの法線、種類
+                // 種類: 0=表紙の表(ジャケット) 1=表紙の裏(暗いジャケット) 2=台紙の中(歌詞) 3=裏表紙(曲情報) 4=縁
+                class Face(val c: FloatArray, val n: FloatArray, val kind: Int, val front: Boolean, val col: Color)
+                val lCol = edgeCols.first
+                val rCol = edgeCols.second
+                val tbCol = androidx.compose.ui.graphics.lerp(lCol, rCol, 0.5f)
+                fun box(z0: Float, z1: Float, front: Boolean, outer: Face, inner: Face): List<Face> = listOf(
+                    outer, inner,
+                    Face(floatArrayOf(0f, 0f, z0, 0f, 0f, z1, 0f, S, z1, 0f, S, z0), floatArrayOf(-1f, 0f, 0f), 4, front, lCol),
+                    Face(floatArrayOf(S, 0f, z0, S, 0f, z1, S, S, z1, S, S, z0), floatArrayOf(1f, 0f, 0f), 4, front, rCol),
+                    Face(floatArrayOf(0f, 0f, z0, S, 0f, z0, S, 0f, z1, 0f, 0f, z1), floatArrayOf(0f, -1f, 0f), 4, front, tbCol),
+                    Face(floatArrayOf(0f, S, z0, S, S, z0, S, S, z1, 0f, S, z1), floatArrayOf(0f, 1f, 0f), 4, front, tbCol),
+                )
+                val faces = box(t, 2f * t, true,
+                    Face(floatArrayOf(0f, 0f, 2f * t, S, 0f, 2f * t, S, S, 2f * t, 0f, S, 2f * t), floatArrayOf(0f, 0f, 1f), 0, true, Color.Unspecified),
+                    Face(floatArrayOf(S, 0f, t, 0f, 0f, t, 0f, S, t, S, S, t), floatArrayOf(0f, 0f, -1f), 1, true, Color.Unspecified),
+                ) + box(0f, t, false,
+                    Face(floatArrayOf(0f, S, 0f, S, S, 0f, S, 0f, 0f, 0f, 0f, 0f), floatArrayOf(0f, 0f, -1f), 3, false, Color.Unspecified),
+                    Face(floatArrayOf(0f, 0f, t, S, 0f, t, S, S, t, 0f, S, t), floatArrayOf(0f, 0f, 1f), 2, false, Color.Unspecified),
+                )
+
+                class Placed(val f: Face, val p: FloatArray, val z: Float, val shade: Float)
+
+                fun place(mirror: Boolean, G: Float): List<Placed> {
+                    val o = FloatArray(3)
+                    val o2 = FloatArray(3)
+                    val out = ArrayList<Placed>(12)
+                    for (f in faces) {
+                        if (f.kind == 2 && (open < 0.5f || pageLayer == null)) continue
+                        if (f.kind == 3 && flip <= 0.001f) continue
+                        // 面の中心と法線を回す
+                        var cx = 0f; var cy = 0f; var cz = 0f
+                        for (i in 0 until 4) { cx += f.c[i * 3]; cy += f.c[i * 3 + 1]; cz += f.c[i * 3 + 2] }
+                        cx /= 4f; cy /= 4f; cz /= 4f
+                        rot(cx, cy, cz, f.front, o)
+                        rot(cx + f.n[0], cy + f.n[1], cz + f.n[2], f.front, o2)
+                        var nx = o2[0] - o[0]; var ny = o2[1] - o[1]; val nz = o2[2] - o[2]
+                        var ccy = o[1]
+                        if (mirror) { ny = -ny; ccy = 2f * G - S - ccy }
+                        // カメラ (ピボットの真正面、距離 d) から見える向きの面だけ描く
+                        val dot = nx * (0f - o[0]) + ny * (0f - ccy) + nz * (d - o[2])
+                        if (dot <= 0f) continue
+                        val pts = FloatArray(8)
+                        var zs = 0f
+                        for (i in 0 until 4) {
+                            rot(f.c[i * 3], f.c[i * 3 + 1], f.c[i * 3 + 2], f.front, o)
+                            var yy = o[1]
+                            if (mirror) yy = 2f * G - S - yy
+                            val sc = d / maxOf(d - o[2], d * 0.05f)
+                            pts[i * 2] = pivX + o[0] * sc
+                            pts[i * 2 + 1] = S / 2f + yy * sc
+                            zs += o[2]
+                        }
+                        val shade = (0.45f + 0.55f * maxOf(0f, nx * light[0] + ny * light[1] + nz * light[2])).coerceIn(0f, 1f)
+                        out += Placed(f, pts, zs / 4f, shade)
+                    }
+                    out.sortBy { it.z }
+                    return out
+                }
+
+                fun texFace(p: FloatArray, w: Float, h: Float, content: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) {
+                    val m = android.graphics.Matrix()
+                    if (!m.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, p, 0, 4)) return
+                    val nc = drawContext.canvas.nativeCanvas
+                    nc.save()
+                    nc.concat(m)
+                    content()
+                    nc.restore()
+                }
+
+                fun drawBook(mirror: Boolean, G: Float) {
+                    for (pl in place(mirror, G)) {
+                        val f = pl.f
+                        when (f.kind) {
+                            0 -> texFace(pl.p, S, S) {
+                                if (!mirror && neon > 0.01f && neonCol != null) {
+                                    val hot = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
+                                    val reach = S * 0.20f * UiSettings.neonSpread
+                                    val layers = 9
+                                    for (i in layers downTo 1) {
+                                        val fr = i / layers.toFloat()
+                                        val grow = reach * fr
+                                        val al = (0.50f * neon * neonPulseState.value * (1f - fr) * (1f - fr) + 0.02f * neon).coerceIn(0f, 0.85f)
+                                        drawRoundRect(
+                                            color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - fr).copy(alpha = al),
+                                            topLeft = Offset(-grow, -grow),
+                                            size = androidx.compose.ui.geometry.Size(S + grow * 2f, S + grow * 2f),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(grow + S * 0.02f),
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = reach / layers * 2.2f),
+                                        )
+                                    }
+                                    drawRoundRect(
+                                        color = hot.copy(alpha = (0.9f * neon * neonPulseState.value).coerceIn(0f, 1f)),
+                                        topLeft = Offset(-1.5f, -1.5f),
+                                        size = androidx.compose.ui.geometry.Size(S + 3f, S + 3f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(S * 0.02f),
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = S * 0.012f),
+                                    )
+                                }
+                                val ab = artBmp
+                                if (ab != null) drawImage(ab.asImageBitmap(), dstSize = IntSize(S.roundToInt(), S.roundToInt()))
+                                else drawRect(Color(0x22FFFFFF), size = androidx.compose.ui.geometry.Size(S, S))
+                                if (!mirror && neon > 0.01f) {
+                                    drawRect(Color.White.copy(alpha = (0.14f * neon).coerceAtMost(0.35f)), size = androidx.compose.ui.geometry.Size(S, S), blendMode = BlendMode.Plus)
+                                }
+                                // 傾いた面は、奥側を暗く・手前側を明るくする
+                                val ang = tilt + yawSpin
+                                val k = (kotlin.math.abs(ang) / 60f).coerceIn(0f, 1f)
+                                if (k > 0.01f) {
+                                    val farRight = ang > 0f
+                                    val dk = Color.Black.copy(alpha = 0.55f * k)
+                                    val lt = Color.White.copy(alpha = 0.16f * k)
+                                    drawRect(
+                                        Brush.horizontalGradient(if (farRight) listOf(lt, Color.Transparent, dk) else listOf(dk, Color.Transparent, lt), startX = 0f, endX = S),
+                                        size = androidx.compose.ui.geometry.Size(S, S),
+                                    )
+                                }
+                                if (dim > 0.01f) drawRect(Color.Black.copy(alpha = dim), size = androidx.compose.ui.geometry.Size(S, S))
+                                drawRect(Color.White.copy(alpha = 0.16f), size = androidx.compose.ui.geometry.Size(S, S), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                            }
+                            1 -> texFace(pl.p, S, S) {
+                                // 表紙の裏: ジャケットを暗くしたもの
+                                val ab = artBmp
+                                if (ab != null) drawImage(ab.asImageBitmap(), dstSize = IntSize(S.roundToInt(), S.roundToInt()))
+                                drawRect(Color.Black.copy(alpha = (0.62f + dim * 0.3f).coerceAtMost(0.95f)), size = androidx.compose.ui.geometry.Size(S, S))
+                            }
+                            2 -> pageLayer?.let { ly ->
+                                if (ly.size.width > 0) texFace(pl.p, ly.size.width.toFloat(), ly.size.height.toFloat()) { drawLayer(ly) }
+                            }
+                            3 -> if (infoLayer.size.width > 0) texFace(pl.p, infoLayer.size.width.toFloat(), infoLayer.size.height.toFloat()) { drawLayer(infoLayer) }
+                            else -> {
+                                val base = f.col
+                                val c = androidx.compose.ui.graphics.lerp(Color.Black, base, pl.shade * (1f - dim.coerceIn(0f, 0.9f)))
+                                val path = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(pl.p[0], pl.p[1]); lineTo(pl.p[2], pl.p[3]); lineTo(pl.p[4], pl.p[5]); lineTo(pl.p[6], pl.p[7]); close()
+                                }
+                                drawPath(path, c)
+                            }
+                        }
+                    }
+                }
+
+                fun mirrorPass(G: Float, alpha: Float, strength: Float, len: Float) {
+                    if (alpha <= 0.005f || len <= 1f) return
+                    val y0 = 2f * G - S
+                    val bounds = androidx.compose.ui.geometry.Rect(-2f * S, y0, 3f * S, y0 + len)
+                    drawContext.canvas.saveLayer(bounds, androidx.compose.ui.graphics.Paint().apply { this.alpha = alpha })
+                    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawBook(true, G) }
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = if (strength > 0.5f) 0.78f else 0.5f), Color.Transparent),
+                            startY = y0, endY = y0 + len,
+                        ),
+                        topLeft = Offset(bounds.left, y0), size = androidx.compose.ui.geometry.Size(bounds.width, len),
+                        blendMode = BlendMode.DstIn,
+                    )
+                    drawContext.canvas.restore()
+                }
+
+                drawBook(false, S)
+                if (reflection > 0.001f) mirrorPass(S, attachedAlpha, 0.5f, S * reflection)
+                if (waterAlpha > 0.01f) mirrorPass(S + waterGap.toPx() / 2f, waterAlpha, 0.62f, S * 0.62f)
+            }
+            // 裏表紙の曲情報。画面には出さず、記録しておいて、本の面に貼る
+            if (back != null && flip > 0.001f) {
+                Box(
+                    Modifier
+                        .layout { m, _ ->
+                            val pl = m.measure(androidx.compose.ui.unit.Constraints.fixed(sidePx, sidePx))
+                            layout(0, 0) { pl.place(0, 0) }
+                        }
+                        .drawWithContent {
+                            infoLayer.record(this, layoutDirection, IntSize(sidePx, sidePx)) { this@drawWithContent.drawContent() }
+                        }
+                ) { back() }
             }
         }
-        Box(Modifier.size(width = side, height = side * reflection)) {
-            ReflectionLayer(bmp, side, side * reflection, attachedAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier)
-            if (waterAlpha > 0.01f) {
-                // 水面を境に鏡写しになる位置 (ジャケットの下端から、水面までの距離の2倍下)
-                ReflectionLayer(bmp, side, side * 0.62f, waterAlpha * (1f - flip * 2f).coerceIn(0f, 1f), Modifier.offset(y = waterGap), 0.62f, false)
-            }
-        }
-       }
-      }
+        Spacer(Modifier.size(width = side, height = side * reflection))
     }
 }
 
@@ -4590,45 +4750,6 @@ private fun CoverNetDialog(query: String, onDismiss: () -> Unit, onPick: (String
 
 
 // ---------------------------------------------------------------- ジャケットの厚み・裏面・歌詞
-
-/** ジャケットの側面 (厚み)。傾いたとき、見えている側の縁に、ジャケットの色に馴染む色の厚みを見せる。 */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tiltDeg: Float, side: Float, avg: Color) {
-    val rad = Math.toRadians(tiltDeg.toDouble())
-    val sinT = kotlin.math.sin(rad).toFloat()
-    val cosT = kotlin.math.cos(rad).toFloat()
-    if (kotlin.math.abs(sinT) < 0.03f) return
-    val th = side * 0.15f
-    val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.35f)).coerceAtMost(th * 4f)
-    val left = sinT > 0f
-    val x0 = if (left) -wEdge else side
-    // 絵に近い側は、ジャケットのふちの色そのまま。裏面に近づくほど少しずつ暗くする。
-    // 開いたとき (裏面が見えるとき) は、裏面が暗い絵なので、それに合わせて全体を暗くする
-    val k = if (kotlin.math.abs(tiltDeg) > 90f) 0.4f else 1f
-    val nearCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k)
-    val farCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k * 0.6f)
-    // 絵のある面に接している側 (左の縁なら x=0 側、右の縁なら x=side 側) から、反対側へ
-    // 側面は3つの帯: 表側のふち (明るい) / 本体 / 裏側のふち (暗い)。1枚の厚い箱の側面に見える
-    val sz = androidx.compose.ui.geometry.Size(wEdge, side)
-    drawRect(
-        Brush.horizontalGradient(if (left) listOf(farCol, nearCol) else listOf(nearCol, farCol), startX = x0, endX = x0 + wEdge),
-        topLeft = Offset(x0, 0f), size = sz,
-    )
-    val lip = wEdge * 0.10f
-    val frontX = if (left) x0 + wEdge - lip else x0
-    val backX = if (left) x0 else x0 + wEdge - lip
-    drawRect(androidx.compose.ui.graphics.lerp(nearCol, Color.White, 0.22f), Offset(frontX, 0f), androidx.compose.ui.geometry.Size(lip, side))
-    drawRect(androidx.compose.ui.graphics.lerp(farCol, Color.Black, 0.45f), Offset(backX, 0f), androidx.compose.ui.geometry.Size(lip, side))
-
-}
-
-/** 開いたジャケットの裏面 (内側)。ジャケットの絵を暗くしたもの。 */
-@Composable
-private fun JacketBack(song: Song?, side: Dp, px: Int) {
-    Box(Modifier.size(side).graphicsLayer { rotationY = 180f }) {
-        Art(song, px, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)))
-    }
-}
 
 /** 再生画面の右下のメニューボタン (戻るボタンと同じ形)。 */
 @Composable
