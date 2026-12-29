@@ -543,7 +543,12 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     LaunchedEffect(state.mediaId) { flipped = false; lyricsOpen = false }
     LaunchedEffect(screen) { if (screen != Screen.Player) { flipped = false; lyricsOpen = false } }
-    val lyricsP by animateFloatAsState(if (lyricsOpen && screen == Screen.Player) 1f else 0f, tween(850, easing = FastOutSlowInEasing), label = "lyrics")
+    val lyricsP by animateFloatAsState(
+        if (lyricsOpen && screen == Screen.Player && !exiting) 1f else 0f,
+        // 再生画面から出るときは、開閉のアニメーションを待たずに、すぐ閉じた状態に戻す (最小化のアニメーションと混ざらないように)
+        if (screen == Screen.Player && !exiting) tween(850, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(),
+        label = "lyrics",
+    )
     BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
     val sleepAtNow by pc.sleepAt.collectAsState()
     val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
@@ -4592,7 +4597,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tilt
     val sinT = kotlin.math.sin(rad).toFloat()
     val cosT = kotlin.math.cos(rad).toFloat()
     if (kotlin.math.abs(sinT) < 0.03f) return
-    val th = side * 0.085f
+    val th = side * 0.15f
     val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.35f)).coerceAtMost(th * 4f)
     val left = sinT > 0f
     val x0 = if (left) -wEdge else side
@@ -4602,10 +4607,18 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tilt
     val nearCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k)
     val farCol = androidx.compose.ui.graphics.lerp(Color.Black, avg, k * 0.6f)
     // 絵のある面に接している側 (左の縁なら x=0 側、右の縁なら x=side 側) から、反対側へ
+    // 側面は3つの帯: 表側のふち (明るい) / 本体 / 裏側のふち (暗い)。1枚の厚い箱の側面に見える
+    val sz = androidx.compose.ui.geometry.Size(wEdge, side)
     drawRect(
         Brush.horizontalGradient(if (left) listOf(farCol, nearCol) else listOf(nearCol, farCol), startX = x0, endX = x0 + wEdge),
-        topLeft = Offset(x0, 0f), size = androidx.compose.ui.geometry.Size(wEdge, side),
+        topLeft = Offset(x0, 0f), size = sz,
     )
+    val lip = wEdge * 0.10f
+    val frontX = if (left) x0 + wEdge - lip else x0
+    val backX = if (left) x0 else x0 + wEdge - lip
+    drawRect(androidx.compose.ui.graphics.lerp(nearCol, Color.White, 0.22f), Offset(frontX, 0f), androidx.compose.ui.geometry.Size(lip, side))
+    drawRect(androidx.compose.ui.graphics.lerp(farCol, Color.Black, 0.45f), Offset(backX, 0f), androidx.compose.ui.geometry.Size(lip, side))
+
 }
 
 /** 開いたジャケットの裏面 (内側)。ジャケットの絵を暗くしたもの。 */
