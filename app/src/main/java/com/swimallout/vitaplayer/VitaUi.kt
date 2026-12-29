@@ -1017,7 +1017,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                     val tilt = if (portrait) -pos.coerceIn(-1f, 1f) * 55f * spread else 0f
                     val fade = (2.2f - ap).coerceIn(0f, 1f)
                     val isCur = e.v == state.curV
-                    val alpha = ((1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f)) * (if (isCur) 1f else 1f - lyricsP)
+                    val alpha = ((1f - near) + near * spread * fade * (if (UiSettings.sides) 1f else 0f))
                     ArtWithReflection(
                         sg,
                         side = with(density) { sidePx.toDp() },
@@ -1053,16 +1053,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 this.alpha = alpha
                                 // 別バッファを使うと、傾いて大きく映った角が切り取られるため
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
-                            }
-                            .graphicsLayer {
-                                // 歌詞を開くとき: 綴じ側 (左端) を軸にして、右へずらしながら少し小さくする
-                                if (isCur && lyricsP > 0.001f) {
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                                    val sc2 = lerp(1f, 0.92f, lyricsP)
-                                    scaleX = sc2
-                                    scaleY = sc2
-                                    translationX = lerp(0f, rootSize.width - with(density) { 12.dp.toPx() } - 0.92f * w - (cx - w / 2f), lyricsP)
-                                }
                             }
                             .then(
                                 // タップで再生画面、長押しで再生/一時停止
@@ -1107,14 +1097,12 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
             if (lyricsP > 0.001f && current != null) {
                 val hx0 = cx - w / 2f
-                val pw = lerp(w, 0.92f * w, lyricsP)
-                val px0 = lerp(hx0, rootSize.width - with(density) { 12.dp.toPx() } - 0.92f * w, lyricsP)
                 LyricsPage(
                     current, pc,
                     Modifier
-                        .zIndex(9f)
-                        .offset { IntOffset(px0.roundToInt(), top.roundToInt()) }
-                        .size(with(density) { pw.toDp() })
+                        .zIndex(9.5f)
+                        .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
+                        .size(with(density) { w.toDp() })
                         .graphicsLayer { alpha = (lyricsP * 10f).coerceIn(0f, 1f) },
                 )
             }
@@ -1753,7 +1741,7 @@ private fun ArtWithReflection(
             rotationY = tilt
             rotationZ = rotZ
             cameraDistance = camDist * density
-        }.drawBehind { drawJacketEdge(tilt, side.toPx(), avg, edgeTitle) }
+        }.drawBehind { drawJacketEdge(tilt, side.toPx(), avg) }
     ) {
       Column(Modifier.graphicsLayer { rotationY = spinY; cameraDistance = camDist * density }) {
        Column(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
@@ -1770,7 +1758,7 @@ private fun ArtWithReflection(
             } else remember { mutableFloatStateOf(1f) }
             var ang = tilt + spinY
             if (kotlin.math.abs(spinY) > 90f) ang -= 180f * (if (spinY > 0f) 1f else -1f)
-            if (kotlin.math.abs(tilt) > 90f && spinSong == null) JacketBack(song, side, avg) else Art(
+            if (kotlin.math.abs(tilt) > 90f && spinSong == null) JacketBack(song, side, px) else Art(
                 artSong, px,
                 Modifier.size(side).drawWithContent {
                     // ネオン: ジャケットと同じ傾きの中で描くので、縁がジャケットに沿って斜めになる
@@ -4584,29 +4572,35 @@ private fun CoverNetDialog(query: String, onDismiss: () -> Unit, onPick: (String
 
 // ---------------------------------------------------------------- ジャケットの厚み・裏面・歌詞
 
-/** ジャケットの側面 (厚み)。傾いたとき、見えている側の縁に、ジャケットの色に馴染む色で曲名を入れる。 */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tiltDeg: Float, side: Float, avg: Color, title: String) {
+/** ジャケットの側面 (厚み)。傾いたとき、見えている側の縁に、ジャケットの色に馴染む色の厚みを見せる。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawJacketEdge(tiltDeg: Float, side: Float, avg: Color) {
     val rad = Math.toRadians(tiltDeg.toDouble())
     val sinT = kotlin.math.sin(rad).toFloat()
     val cosT = kotlin.math.cos(rad).toFloat()
-    if (kotlin.math.abs(sinT) < 0.04f) return
-    val th = side * 0.05f
-    val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.3f)).coerceAtMost(th * 3.5f)
+    if (kotlin.math.abs(sinT) < 0.03f) return
+    val th = side * 0.085f
+    val wEdge = (th * kotlin.math.abs(sinT) / maxOf(kotlin.math.abs(cosT), 0.35f)).coerceAtMost(th * 4f)
     val left = sinT > 0f
     val x0 = if (left) -wEdge else side
-    val base = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.5f)
-    val hi = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.15f)
+    val base = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.32f)
+    val dark = androidx.compose.ui.graphics.lerp(avg, Color.Black, 0.62f)
+    val hi = androidx.compose.ui.graphics.lerp(avg, Color.White, 0.18f)
+    // 側面: 板の奥行き全体を、ひとつながりの面として塗る (表面側が明るく、裏面側が暗い)
     drawRect(
-        Brush.horizontalGradient(if (left) listOf(base, hi) else listOf(hi, base), startX = x0, endX = x0 + wEdge),
+        Brush.horizontalGradient(if (left) listOf(dark, base, hi) else listOf(hi, base, dark), startX = x0, endX = x0 + wEdge),
         topLeft = Offset(x0, 0f), size = androidx.compose.ui.geometry.Size(wEdge, side),
     )
+    // 表と裏のふちに細い線を入れて、1枚の厚い板だと分かるようにする
+    val line = maxOf(1f, side * 0.004f)
+    drawRect(hi.copy(alpha = 0.8f), Offset(if (left) x0 + wEdge - line else x0, 0f), androidx.compose.ui.geometry.Size(line, side))
+    drawRect(dark.copy(alpha = 0.9f), Offset(if (left) x0 else x0 + wEdge - line, 0f), androidx.compose.ui.geometry.Size(line, side))
 }
 
-/** 開いたジャケットの裏面 (内側)。ジャケットの色をうすくした紙に、曲の情報を小さく印刷した感じ。 */
+/** 開いたジャケットの裏面 (内側)。ジャケットの絵を暗くしたもの。 */
 @Composable
-private fun JacketBack(song: Song?, side: Dp, avg: Color) {
+private fun JacketBack(song: Song?, side: Dp, px: Int) {
     Box(Modifier.size(side).graphicsLayer { rotationY = 180f }) {
-        Art(song, 480, Modifier.fillMaxSize())
+        Art(song, px, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)))
     }
 }
@@ -4633,17 +4627,24 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
         value = true to Lyrics.load(ctx, song, retryNet = retry > 0)
     }
     val colors = rememberGlowColors(song)
-    val paper = androidx.compose.ui.graphics.lerp(colors.firstOrNull() ?: Color(0xFF444444), Color.Black, 0.7f)
-    Box(modifier.clip(RoundedCornerShape(3.dp)).background(paper)) {
+    val (paper, ink) = remember(colors) { lyricsColors(colors.firstOrNull() ?: Color(0xFF555555)) }
+    val body = androidx.compose.ui.graphics.lerp(paper, Color.Black, 0.45f)
+    Box(
+        modifier.drawBehind {
+            // 台紙の厚み: 右と下に、少しずらした濃い板をのぞかせる
+            val t = size.width * 0.045f
+            drawRect(body, Offset(t, t), size)
+        }.clip(RoundedCornerShape(2.dp)).background(paper)
+    ) {
         val res = loaded.second
         when {
-            !loaded.first -> Text("歌詞を探しています…", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+            !loaded.first -> Text("歌詞を探しています…", color = ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
             res == null -> Column(Modifier.align(Alignment.Center).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("歌詞が見つかりませんでした", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Text("歌詞が見つかりませんでした", color = ink.copy(alpha = 0.85f), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "ネットで再検索", color = Color.White, fontSize = 12.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    "ネットで再検索", color = ink, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
             else -> {
@@ -4656,17 +4657,45 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
                         val cur = i == idx
                         Text(
                             l.text.ifBlank { " " },
-                            color = Color.White.copy(alpha = if (!res.synced || cur) 1f else 0.5f),
+                            color = ink.copy(alpha = if (!res.synced || cur) 1f else 0.55f),
                             fontSize = if (cur) 15.sp else 13.sp,
                             fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.fillMaxWidth().then(if (res.synced) Modifier.clickable { pc.seekTo(l.ms) } else Modifier).padding(vertical = 3.dp),
                         )
                     }
                     item {
-                        Text("歌詞: ${res.source}", color = Color.White.copy(alpha = 0.4f), fontSize = 10.sp, modifier = Modifier.padding(top = 12.dp))
+                        Text("歌詞: ${res.source}", color = ink.copy(alpha = 0.5f), fontSize = 10.sp, modifier = Modifier.padding(top = 12.dp))
                     }
                 }
             }
         }
     }
+}
+
+
+private fun lum(c: Color): Float {
+    fun f(v: Float) = if (v <= 0.03928f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    return 0.2126f * f(c.red) + 0.7152f * f(c.green) + 0.0722f * f(c.blue)
+}
+
+private fun contrast(a: Color, b: Color): Float {
+    val l1 = lum(a); val l2 = lum(b)
+    return (maxOf(l1, l2) + 0.05f) / (minOf(l1, l2) + 0.05f)
+}
+
+/** ジャケットの色に合わせた歌詞の紙の色と、文字色。文字が読めるコントラスト (4.5以上) を必ず確保する。 */
+private fun lyricsColors(base: Color): Pair<Color, Color> {
+    val white = Color.White
+    val black = Color(0xFF111111)
+    // 明るい色なら明るい紙に黒い文字、暗い色なら暗い紙に白い文字
+    if (lum(base) > 0.35f) {
+        var p = androidx.compose.ui.graphics.lerp(base, white, 0.30f)
+        var k = 0
+        while (contrast(p, black) < 7f && k++ < 10) p = androidx.compose.ui.graphics.lerp(p, white, 0.15f)
+        return p to black
+    }
+    var p = androidx.compose.ui.graphics.lerp(base, black, 0.15f)
+    var k = 0
+    while (contrast(p, white) < 6f && k++ < 12) p = androidx.compose.ui.graphics.lerp(p, black, 0.12f)
+    return p to white
 }
