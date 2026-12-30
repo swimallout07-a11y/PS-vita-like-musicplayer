@@ -547,16 +547,23 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     LaunchedEffect(state.mediaId) { flipped = false; lyricsOpen = false }
     LaunchedEffect(screen) { if (screen != Screen.Player) { flipped = false; lyricsOpen = false } }
+    // 歌詞を開いた/裏返した曲を覚えておく。曲が替わったら、新しいジャケットが途中の状態にならないよう、アニメーションなしで元に戻す
+    var openedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    var flippedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    LaunchedEffect(lyricsOpen) { if (lyricsOpen) openedV = state.curV }
+    LaunchedEffect(flipped) { if (flipped) flippedV = state.curV }
+    val lyricsSame = openedV == state.curV
+    val flipSame = flippedV == state.curV
     val lyricsP by animateFloatAsState(
-        if (lyricsOpen && screen == Screen.Player && !exiting) 1f else 0f,
+        if (lyricsOpen && lyricsSame && screen == Screen.Player && !exiting) 1f else 0f,
         // 再生画面から出るときは、開閉のアニメーションを待たずに、すぐ閉じた状態に戻す (最小化のアニメーションと混ざらないように)
-        if (screen == Screen.Player && !exiting) tween(850, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(),
+        if (screen == Screen.Player && !exiting && lyricsSame) tween(850, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(),
         label = "lyrics",
     )
     BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
     val lyricsLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
     val sleepAtNow by pc.sleepAt.collectAsState()
-    val flipP by animateFloatAsState(if (flipped) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "flip")
+    val flipP by animateFloatAsState(if (flipped && flipSame) 1f else 0f, if (flipSame) tween(520, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(), label = "flip")
     val infoCache = remember { mutableStateMapOf<Long, List<Pair<String, String>>>() }
     LaunchedEffect(current?.id, flipped) {
         val f = current
@@ -1050,7 +1057,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         spinSong = if (isCur) spinSongObj else null,
                         waterAlpha = if (isCur && !simOn) (1f - pauseDim) * waterNear * waterNear * (1f - ((p - 0.6f) / 0.4f).coerceIn(0f, 1f)) else 0f,
                         flip = if (isCur) flipP else 0f,
-                        back = if (isCur) ({ FileInfoPanel(infoCache[sg.id]) }) else null,
+                        info = if (isCur) infoCache[sg.id] else null,
+                        showInfo = isCur,
                         modifier = Modifier
                             .zIndex(10f - ap)
                             .offset {
@@ -1738,7 +1746,8 @@ private fun ArtWithReflection(
     neonColor: Color = Color.Transparent,
     modifier: Modifier = Modifier,
     flip: Float = 0f,
-    back: (@Composable () -> Unit)? = null,
+    info: List<Pair<String, String>>? = null,
+    showInfo: Boolean = false,
     open: Float = 0f,
     pageLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
     camScale: Float = 1f,
@@ -1770,7 +1779,7 @@ private fun ArtWithReflection(
     } else remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
     val sidePx = with(density) { side.roundToPx() }
-    val infoLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val deepCols = Theme.deep()
     // 歌詞・曲情報は中身が動くので、見えている間は毎フレーム描き直す
     var tick by remember { mutableIntStateOf(0) }
     val live = open > 0.5f || flip > 0.001f
@@ -1981,7 +1990,28 @@ private fun ArtWithReflection(
                                     if (!mirror) drawRect(Color.White.copy(alpha = 0.45f), size = androidx.compose.ui.geometry.Size(lw, lh), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
                                 }
                             }
-                            3 -> if (infoLayer.size.width > 0) texFace(pl.p, infoLayer.size.width.toFloat(), infoLayer.size.height.toFloat()) { drawLayer(infoLayer) }
+                            3 -> if (showInfo) texFace(pl.p, S, S) {
+                                // 裏表紙: 曲の情報を、面に直接描く (記録して貼る方式は、うまく出なかった)
+                                drawRect(Brush.verticalGradient(listOf(deepCols.first, deepCols.second)), size = androidx.compose.ui.geometry.Size(S, S))
+                                val nc = drawContext.canvas.nativeCanvas
+                                val padX = 12.dp.toPx(); val padY = 8.dp.toPx()
+                                val lp = android.text.TextPaint().apply { isAntiAlias = true; color = android.graphics.Color.argb(178, 255, 255, 255); textSize = 11.sp.toPx() }
+                                val vp = android.text.TextPaint().apply { isAntiAlias = true; color = android.graphics.Color.WHITE; textSize = 12.sp.toPx(); textAlign = android.graphics.Paint.Align.RIGHT }
+                                val rows = info
+                                if (rows == null) {
+                                    lp.color = android.graphics.Color.WHITE; lp.textSize = 14.sp.toPx(); lp.textAlign = android.graphics.Paint.Align.CENTER
+                                    nc.drawText("読み込み中…", S / 2f, S / 2f, lp)
+                                } else if (rows.isNotEmpty()) {
+                                    val rh = (S - 2f * padY) / rows.size
+                                    for ((i, r) in rows.withIndex()) {
+                                        val by = padY + (i + 0.5f) * rh + vp.textSize * 0.35f
+                                        nc.drawText(r.first, padX, by, lp)
+                                        val avail = S - 2f * padX - lp.measureText(r.first) - 8.dp.toPx()
+                                        val v = android.text.TextUtils.ellipsize(r.second, vp, avail.coerceAtLeast(10f), android.text.TextUtils.TruncateAt.END).toString()
+                                        nc.drawText(v, S - padX, by, vp)
+                                    }
+                                }
+                            }
                             else -> {
                                 val base = f.col
                                 var c = androidx.compose.ui.graphics.lerp(Color.Black, base, pl.shade * (1f - dim.coerceIn(0f, 0.9f)))
@@ -2019,18 +2049,6 @@ private fun ArtWithReflection(
                 drawBook(false, S)
                 if (reflection > 0.001f) mirrorPass(S, attachedAlpha, 0.5f, S * reflection)
                 if (waterAlpha > 0.01f) mirrorPass(S + waterGap.toPx() / 2f, waterAlpha, 0.62f, S * 0.62f)
-            }
-            // 裏表紙の曲情報。画面には出さず、記録しておいて、本の面に貼る
-            if (back != null) {
-                Box(
-                    Modifier
-                        // 歌詞ページと同じ作り: 実寸で置いて記録する。記録のときに画面にも描かれてしまうので、ほぼ透明にして見えなくする
-                        .graphicsLayer { alpha = 0.003f }
-                        .size(side)
-                        .drawWithContent {
-                            infoLayer.record(this, layoutDirection, IntSize(sidePx, sidePx)) { this@drawWithContent.drawContent() }
-                        }
-                ) { back() }
             }
         }
         Spacer(Modifier.size(width = side, height = side * reflection))
