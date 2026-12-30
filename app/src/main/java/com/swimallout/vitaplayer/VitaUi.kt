@@ -993,7 +993,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 CoverGlow(
                     glowColors, glowArt, simOn, cx, top + w / 2f, w, glowAmt * UiSettings.glowLeakStrength,
                     floorX = thumbX + thumbW / 2f, floorY = waterY, floorSize = thumbW,
-                    floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear,
+                    floorAmount = glowOn * UiSettings.floorStrength * waterNear * waterNear * (1f - flipP).coerceIn(0f, 1f) * (1f - lyricsP).coerceIn(0f, 1f),
                 )
             }
 
@@ -1746,9 +1746,12 @@ private fun ArtWithReflection(
     val bmp0 = rememberArt(song, px)
     val bmpSpin = rememberArt(spinSong, px)
     // 横にスワイプして回すとき、90°を超えたら裏面 (次/前の曲) に切り替える
-    val showSpin = kotlin.math.abs(spinY) > 90f && spinSong != null
+    // 面が裏向きになる角度 (傾き込み) で入れ替える。そうしないと、回りきるまで裏面が見えてしまう
+    val swapPos = spinY > 90f - tilt
+    val swapNeg = spinY < -90f - tilt
+    val showSpin = spinSong != null && (swapPos || swapNeg) && kotlin.math.abs(spinY) > 1f
     val artBmp = if (showSpin) bmpSpin else bmp0
-    val yawSpin = if (showSpin) spinY - 180f * (if (spinY > 0f) 1f else -1f) else spinY
+    val yawSpin = if (showSpin) spinY - 180f * (if (swapPos) 1f else -1f) else spinY
     // 側面の色: ジャケットの左右のふちの色
     val edgeCols = remember(artBmp) {
         fun col(b: android.graphics.Bitmap, x: Int): Color = try {
@@ -1890,12 +1893,20 @@ private fun ArtWithReflection(
                     nc.restore()
                 }
 
-                fun drawBook(mirror: Boolean, G: Float) {
-                    for (pl in place(mirror, G)) {
-                        val f = pl.f
-                        when (f.kind) {
-                            0 -> texFace(pl.p, S, S) {
-                                if (!mirror && neon > 0.01f && neonCol != null) {
+                fun neonPass() {
+                    if (neon <= 0.01f || neonCol == null) return
+                    // 厚みの中間の面に光を描く (表紙の面より奥なので、縁の外側だけが見える)
+                    val o = FloatArray(3)
+                    val pts = FloatArray(8)
+                    val cs = floatArrayOf(0f, 0f, S, 0f, S, S, 0f, S)
+                    for (i in 0 until 4) {
+                        rot(cs[i * 2], cs[i * 2 + 1], 1.5f * t, true, o)
+                        val sc = d / maxOf(d - o[2], d * 0.05f)
+                        pts[i * 2] = pivX + o[0] * sc
+                        pts[i * 2 + 1] = S / 2f + o[1] * sc
+                    }
+                    texFace(pts, S, S) {
+                                if (true) {
                                     val hot = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
                                     val reach = S * 0.20f * UiSettings.neonSpread
                                     val layers = 9
@@ -1919,6 +1930,15 @@ private fun ArtWithReflection(
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = S * 0.012f),
                                     )
                                 }
+                    }
+                }
+
+                fun drawBook(mirror: Boolean, G: Float) {
+                    if (!mirror) neonPass()
+                    for (pl in place(mirror, G)) {
+                        val f = pl.f
+                        when (f.kind) {
+                            0 -> texFace(pl.p, S, S) {
                                 val ab = artBmp
                                 if (ab != null) drawImage(ab.asImageBitmap(), dstSize = IntSize(S.roundToInt(), S.roundToInt()))
                                 else drawRect(Color(0x22FFFFFF), size = androidx.compose.ui.geometry.Size(S, S))
@@ -1947,7 +1967,12 @@ private fun ArtWithReflection(
                                 drawRect(Color.Black.copy(alpha = (0.62f + dim * 0.3f).coerceAtMost(0.95f)), size = androidx.compose.ui.geometry.Size(S, S))
                             }
                             2 -> pageLayer?.let { ly ->
-                                if (ly.size.width > 0) texFace(pl.p, ly.size.width.toFloat(), ly.size.height.toFloat()) { drawLayer(ly) }
+                                if (ly.size.width > 0) texFace(pl.p, ly.size.width.toFloat(), ly.size.height.toFloat()) {
+                                    drawLayer(ly)
+                                    val lw = ly.size.width.toFloat(); val lh = ly.size.height.toFloat()
+                                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f)), startY = 0f, endY = lh), size = androidx.compose.ui.geometry.Size(lw, lh))
+                                    drawRect(Color.White.copy(alpha = 0.45f), size = androidx.compose.ui.geometry.Size(lw, lh), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                                }
                             }
                             3 -> if (infoLayer.size.width > 0) texFace(pl.p, infoLayer.size.width.toFloat(), infoLayer.size.height.toFloat()) { drawLayer(infoLayer) }
                             else -> {
@@ -1970,7 +1995,7 @@ private fun ArtWithReflection(
                     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawBook(true, G) }
                     drawRect(
                         Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = if (strength > 0.5f) 0.78f else 0.5f), Color.Transparent),
+                            listOf(Color.White.copy(alpha = if (strength > 0.5f) 0.78f else 0.3f), Color.Transparent),
                             startY = y0, endY = y0 + len,
                         ),
                         topLeft = Offset(bounds.left, y0), size = androidx.compose.ui.geometry.Size(bounds.width, len),
