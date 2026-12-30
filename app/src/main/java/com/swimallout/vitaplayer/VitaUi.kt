@@ -2014,6 +2014,8 @@ private fun ArtWithReflection(
             if (back != null) {
                 Box(
                     Modifier
+                        // 画面の外に置く: 記録のために描かれるが、画面には出ない (出ていたため、最初から見えていた)
+                        .offset { IntOffset(-100000, -100000) }
                         .layout { m, _ ->
                             val pl = m.measure(androidx.compose.ui.unit.Constraints.fixed(sidePx, sidePx))
                             layout(0, 0) { pl.place(0, 0) }
