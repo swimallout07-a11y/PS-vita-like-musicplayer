@@ -335,6 +335,7 @@ object TagWriter {
         "artistSort" -> org.jaudiotagger.tag.FieldKey.ARTIST_SORT
         "albumArtistSort" -> org.jaudiotagger.tag.FieldKey.ALBUM_ARTIST_SORT
         "albumSort" -> org.jaudiotagger.tag.FieldKey.ALBUM_SORT
+        "lyrics" -> org.jaudiotagger.tag.FieldKey.LYRICS
         else -> null
     }
 
@@ -440,7 +441,7 @@ object Mp4TagFallback {
 
     private val names = mapOf(
         "title" to "\u00A9nam", "artist" to "\u00A9ART", "album" to "\u00A9alb", "albumArtist" to "aART", "genre" to "\u00A9gen", "year" to "\u00A9day",
-        "titleSort" to "sonm", "artistSort" to "soar", "albumArtistSort" to "soaa", "albumSort" to "soal", "track" to "trkn", "disc" to "disk", "cover" to "covr",
+        "titleSort" to "sonm", "artistSort" to "soar", "albumArtistSort" to "soaa", "albumSort" to "soal", "track" to "trkn", "disc" to "disk", "cover" to "covr", "lyrics" to "\u00A9lyr",
     )
     private fun dataBox(flag: Int, payload: ByteArray) = box(cc("data"), i32(flag) + i32(0) + payload)
 

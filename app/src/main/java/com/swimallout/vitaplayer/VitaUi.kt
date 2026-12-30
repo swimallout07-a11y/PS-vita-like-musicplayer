@@ -108,6 +108,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -694,6 +697,22 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     fun sleepMenu() {
         showMenu(listOf("オフ" to { pc.setSleepTimer(0) }) + listOf(15, 30, 60, 90).map { m -> "${m}分" to { pc.setSleepTimer(m) } })
     }
+    fun openLyricsEditor(sg: Song) {
+        rootScope.launch {
+            val raw = Lyrics.rawFor(ctx, sg)
+            dialogContent = { d ->
+                LyricsEditor(
+                    sg, pc, raw,
+                    onSave = { t, emb ->
+                        Lyrics.saveManual(ctx, sg, t)
+                        if (emb && t.isNotBlank()) startSave(listOf(sg), mapOf("lyrics" to t))
+                        d()
+                    },
+                    onClose = d,
+                )
+            }
+        }
+    }
     fun playerMenu() {
         val sg = current ?: return
         val at = pc.sleepAt.value
@@ -702,6 +721,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             listOf<Pair<String, () -> Unit>>(
                 "プレイリストに追加" to { addToPlaylist(listOf(sg)) },
                 "タグを編集" to { push(Screen.TagEdit(listOf(sg.id), sg.title)) },
+                "歌詞を編集" to { openLyricsEditor(sg) },
                 "スリープタイマー$sl" to { sleepMenu() },
             )
         )
@@ -1145,6 +1165,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                 // 触っての操作 (スクロール・行タップ) は、この位置で受ける
                 LyricsPage(
                     lyricsSong, pc,
+                    { openLyricsEditor(lyricsSong) },
                     Modifier
                         .zIndex(9.5f)
                         .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
@@ -3638,6 +3659,10 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
             SettingSlider("スワイプ曲送りの勢い", UiSettings.fling, 0.3f..3f, String.format(Locale.US, "x%.1f", UiSettings.fling)) {
                 UiSettings.fling = it; UiSettings.save()
             }
+            SectionTitle("歌詞")
+            SettingSlider("歌詞の文字の大きさ", UiSettings.lyricsScale, 0.7f..1.8f, "${(UiSettings.lyricsScale * 100).roundToInt()}%") {
+                UiSettings.lyricsScale = it; UiSettings.save()
+            }
                 }
                 "layout" -> {
             SectionTitle("ジャケットの配置")
@@ -4852,35 +4877,13 @@ private fun PlayerMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
+private fun LyricsPage(song: Song, pc: PlayerController, onEdit: () -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current
     var retry by remember(song.id) { mutableIntStateOf(0) }
-    val loaded by produceState<Pair<Boolean, Lyrics.Result?>>(false to null, song.id, retry) {
+    val rev = Lyrics.revState.intValue
+    val loaded by produceState<Pair<Boolean, Lyrics.Result?>>(false to null, song.id, retry, rev) {
         value = false to null
         value = true to Lyrics.load(ctx, song, retryNet = retry > 0)
-    }
-    var manualDialog by remember(song.id) { mutableStateOf(false) }
-    // .lrc / .txt を選んで歌詞にする
-    val pickLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val txt = try { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes().take(1_000_000).toByteArray(), Charsets.UTF_8) } } catch (_: Throwable) { null }
-            if (!txt.isNullOrBlank()) { Lyrics.saveManual(ctx, song, txt); retry++ }
-        }
-    }
-    if (manualDialog) {
-        var text by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { manualDialog = false },
-            title = { Text("歌詞を貼り付け") },
-            text = {
-                androidx.compose.material3.OutlinedTextField(
-                    text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 320.dp),
-                    placeholder = { Text("歌詞をここに貼り付け (LRC形式なら、時間に合わせて動きます)") },
-                )
-            },
-            confirmButton = { TextButton(onClick = { Lyrics.saveManual(ctx, song, text); manualDialog = false; retry++ }) { Text("保存") } },
-            dismissButton = { TextButton(onClick = { manualDialog = false }) { Text("やめる") } },
-        )
     }
     val colors = rememberGlowColors(song)
     val (paper, ink) = remember(colors) { lyricsColors(colors.firstOrNull() ?: Color(0xFF555555)) }
@@ -4892,29 +4895,15 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
             !loaded.first -> Text("歌詞を探しています…", color = ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
             res == null -> Column(Modifier.align(Alignment.Center).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("歌詞が見つかりませんでした", color = ink.copy(alpha = 0.85f), fontSize = 13.sp)
-                // 確認用: どの取得先がなぜ失敗したか (タップでコピー)
-                val dbgText = Lyrics.debug
-                if (dbgText.isNotBlank()) {
-                    val cm = LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    Text(
-                        dbgText.trim(), color = ink.copy(alpha = 0.6f), fontSize = 9.sp, lineHeight = 11.sp,
-                        modifier = Modifier.padding(top = 6.dp).clickable { cm.setPrimaryClip(android.content.ClipData.newPlainText("lyrics debug", dbgText)) },
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "ネットで再検索", color = ink, fontSize = 12.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "貼り付け", color = ink, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { manualDialog = true }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        "ネットで再検索", color = ink, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                     Text(
-                        "ファイルから", color = ink, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { pickLrc.launch(arrayOf("*/*")) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        "歌詞を追加", color = ink, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { onEdit() }.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -4922,21 +4911,188 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
                 val ls = rememberLazyListState()
                 val pos by produceState(0L, res) { while (res.synced) { value = pc.position(); delay(250) } }
                 val idx = if (res.synced) res.lines.indexOfLast { it.ms <= pos + 250 } else -1
-                LaunchedEffect(idx) { if (idx >= 0) ls.animateScrollToItem((idx - 2).coerceAtLeast(0)) }
-                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(start = 28.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)) {
+                var vh by remember { mutableIntStateOf(0) }
+                val sc = UiSettings.lyricsScale
+                val dens = androidx.compose.ui.platform.LocalDensity.current
+                // 再生中の行を、いつも枠の真ん中に置く (上下に半分の高さの余白を入れてあるので、最初と最後の行も中央に来る)
+                LaunchedEffect(idx, vh, sc) {
+                    if (idx < 0 || vh <= 0) return@LaunchedEffect
+                    val item = idx + 1
+                    if (ls.layoutInfo.visibleItemsInfo.none { it.index == item }) ls.scrollToItem(item)
+                    val info = ls.layoutInfo.visibleItemsInfo.firstOrNull { it.index == item } ?: return@LaunchedEffect
+                    val d = info.offset + info.size / 2f - vh / 2f
+                    if (kotlin.math.abs(d) > 1f) ls.animateScrollBy(d)
+                }
+                val pad = if (res.synced && vh > 0) with(dens) { (vh / 2).toDp() } else 14.dp
+                LazyColumn(
+                    Modifier.fillMaxSize().onSizeChanged { vh = it.height },
+                    state = ls, contentPadding = PaddingValues(start = 28.dp, end = 14.dp),
+                ) {
+                    item { Spacer(Modifier.height(pad)) }
                     itemsIndexed(res.lines) { i, l ->
                         val cur = i == idx
                         Text(
                             l.text.ifBlank { " " },
                             color = ink.copy(alpha = if (!res.synced || cur) 1f else 0.55f),
-                            fontSize = if (cur) 15.sp else 13.sp,
+                            fontSize = ((if (cur) 15f else 13f) * sc).sp,
                             fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.fillMaxWidth().then(if (res.synced) Modifier.clickable { pc.seekTo(l.ms) } else Modifier).padding(vertical = 3.dp),
                         )
                     }
                     item {
-                        Text("歌詞: ${res.source}", color = ink.copy(alpha = 0.5f), fontSize = 10.sp, modifier = Modifier.padding(top = 12.dp))
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("歌詞: ${res.source}", color = ink.copy(alpha = 0.5f), fontSize = 10.sp)
+                            Text(
+                                "編集", color = ink, fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 10.dp).clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { onEdit() }.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+                    item { Spacer(Modifier.height(pad)) }
+                }
+            }
+        }
+    }
+}
+
+
+/** 歌詞の編集。文章を直す画面と、曲を聴きながらボタンで行ごとに時刻を打つ画面がある。保存すると端末内に残り、希望すれば曲のファイルにも埋め込む */
+@Composable
+private fun LyricsEditor(song: Song, pc: PlayerController, initial: String, onSave: (String, Boolean) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(initial) }
+    var stampMode by remember { mutableStateOf(false) }
+    var embed by remember { mutableStateOf(true) }
+    var lines by remember { mutableStateOf(listOf<String>()) }
+    val stamps = remember { androidx.compose.runtime.mutableStateListOf<Long?>() }
+    var ptr by remember { mutableIntStateOf(0) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val t = try { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes().take(1_000_000).toByteArray(), Charsets.UTF_8) } } catch (_: Throwable) { null }
+            if (!t.isNullOrBlank()) text = t
+        }
+    }
+    val bg = Color(0xFF1B1B1B)
+    val fg = Color.White
+    fun pill(label: String, on: Boolean = false, click: () -> Unit): @Composable () -> Unit = {
+        Text(
+            label, color = if (on) Color.Black else fg, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Color(0xFFA5D63F) else Color.White.copy(alpha = 0.16f)).clickable { click() }.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+    fun startStamp() {
+        val r = Lyrics.parse(text, "") ?: return
+        val ls = r.lines.filter { it.text.isNotBlank() }
+        lines = ls.map { it.text.trim() }
+        stamps.clear(); stamps.addAll(ls.map { if (it.ms >= 0) it.ms else null })
+        ptr = stamps.indexOfFirst { it == null }.let { if (it < 0) stamps.size else it }
+        stampMode = true
+    }
+    fun result(): String {
+        if (!stampMode) return text
+        var last = 0L
+        return lines.indices.joinToString("\n") { i ->
+            val ms = stamps[i] ?: last
+            last = ms
+            Lyrics.msToLrc(ms) + lines[i]
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Column(Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("閉じる", color = fg.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.clickable { onClose() }.padding(8.dp))
+                Text(
+                    if (stampMode) "タイミングを打つ" else "歌詞を編集", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
+                )
+                Text("保存", color = Color(0xFFA5D63F), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onSave(result(), embed) }.padding(8.dp))
+            }
+            Text(song.title, color = fg.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            Spacer(Modifier.height(6.dp))
+            if (!stampMode) {
+                androidx.compose.material3.OutlinedTextField(
+                    text, { text = it }, modifier = Modifier.fillMaxWidth().weight(1f),
+                    placeholder = { Text("歌詞を貼り付けたり、直したりできます。\n1行ずつ区切って入れてください。") },
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = fg, unfocusedTextColor = fg, cursorColor = Color(0xFFA5D63F),
+                        focusedBorderColor = Color(0xFFA5D63F), unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                        focusedPlaceholderColor = fg.copy(alpha = 0.4f), unfocusedPlaceholderColor = fg.copy(alpha = 0.4f),
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    pill("ファイルから") { pick.launch(arrayOf("*/*")) }()
+                    pill("聴きながらタイミングを打つ") { if (text.isNotBlank()) startStamp() }()
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(embed, { embed = it })
+                    Text(
+                        "曲のファイルにも埋め込む (他の端末に移しても使える。保存時に書き込みの許可を聞かれ、ファイルが書き換わります)",
+                        color = fg.copy(alpha = 0.75f), fontSize = 11.sp, modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+            } else {
+                val ls = rememberLazyListState()
+                val pos by produceState(0L) { while (true) { value = pc.position(); delay(100) } }
+                LaunchedEffect(ptr) { if (lines.isNotEmpty()) ls.animateScrollToItem((ptr - 2).coerceIn(0, lines.size - 1)) }
+                Text(
+                    "曲を再生して、歌い出しに合わせて「ここ！」を押すと、次の行へ進みます。行をタップすると、その行から打ち直せます。(反応の遅れ分は少し戻して記録します)",
+                    color = fg.copy(alpha = 0.6f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), state = ls) {
+                    itemsIndexed(lines) { i, l ->
+                        val cur = i == ptr
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (cur) Color(0xFFA5D63F).copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable { ptr = i }.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stamps[i]?.let { Lyrics.msToLrc(it).trim('[', ']') } ?: "--:--.--",
+                                color = if (stamps[i] != null) Color(0xFFA5D63F) else fg.copy(alpha = 0.35f), fontSize = 11.sp, modifier = Modifier.width(66.dp),
+                            )
+                            Text(l, color = fg.copy(alpha = if (cur) 1f else 0.75f), fontSize = 14.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "再生位置 ${Lyrics.msToLrc(pos).trim('[', ']')}    ${minOf(ptr, lines.size)} / ${lines.size} 行",
+                    color = fg.copy(alpha = 0.8f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pill("再生/一時停止") { pc.togglePlay() }()
+                    pill("5秒戻る") { pc.seekTo((pc.position() - 5000).coerceAtLeast(0)) }()
+                    pill("1行戻す") { if (ptr > 0) { ptr--; stamps[ptr] = null } }()
+                    pill("文章に戻る") { text = result(); stampMode = false }()
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(24.dp))
+                        .background(if (ptr < lines.size) Color(0xFFA5D63F) else Color.White.copy(alpha = 0.2f))
+                        .pointerInput(lines) {
+                            // 指が触れた瞬間に記録する (離すのを待たない)
+                            androidx.compose.foundation.gestures.detectTapGestures(onPress = {
+                                if (ptr < lines.size) {
+                                    stamps[ptr] = (pc.position() - 200).coerceAtLeast(0)
+                                    ptr++
+                                }
+                            })
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (ptr < lines.size) "ここ！" else "最後まで打ちました。保存できます", color = if (ptr < lines.size) Color.Black else fg, fontSize = if (ptr < lines.size) 30.sp else 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(embed, { embed = it })
+                    Text("曲のファイルにも埋め込む", color = fg.copy(alpha = 0.75f), fontSize = 11.sp, modifier = Modifier.padding(start = 10.dp))
                 }
             }
         }

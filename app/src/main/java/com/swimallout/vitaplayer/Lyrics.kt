@@ -17,6 +17,19 @@ object Lyrics {
     class Line(val ms: Long, val text: String)
     class Result(val lines: List<Line>, val synced: Boolean, val source: String)
 
+    /** 歌詞を保存・削除したら増やす。表示側がこれを見て読み込み直す */
+    val revState = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** 編集用に、いま使われている歌詞の元の文章を返す (手入力 → 保存済み → 埋め込み の順。なければ空) */
+    suspend fun rawFor(ctx: Context, s: Song): String = withContext(Dispatchers.IO) {
+        val d = dir(ctx)
+        val man = File(d, "${s.id}.manual.txt")
+        if (man.exists()) return@withContext runCatching { man.readText() }.getOrDefault("")
+        val f = File(d, "${s.id}.txt")
+        if (f.exists()) return@withContext runCatching { f.readText().substringAfter('\n', "") }.getOrDefault("")
+        runCatching { readEmbedded(ctx, s) }.getOrNull() ?: ""
+    }
+
     private fun dir(ctx: Context) = File(ctx.filesDir, "lyrics").apply { mkdirs() }
 
     private val stamp = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
@@ -125,7 +138,7 @@ object Lyrics {
         } catch (e: Throwable) { note("${host(url)}: ${e.javaClass.simpleName} ${e.message ?: ""}".take(90)); null } finally { c.disconnect() }
     }
 
-    private fun msToLrc(ms: Long): String {
+    fun msToLrc(ms: Long): String {
         val cs = (ms / 10) % 100; val s = (ms / 1000) % 60; val m = ms / 60000
         return "[%02d:%02d.%02d]".format(m, s, cs)
     }
@@ -303,6 +316,7 @@ object Lyrics {
     fun saveManual(ctx: Context, s: Song, text: String) {
         val m = File(dir(ctx), "${s.id}.manual.txt")
         if (text.isBlank()) m.delete() else m.writeText(text.trim() + "\n")
+        revState.intValue++
     }
 
     /** 埋め込みでない保存済みの歌詞を消して、次回また探す。 */
