@@ -1121,7 +1121,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
 
             // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
             val lyricsSong = openedSong
-            if (lyricsP > 0.001f && lyricsSong != null) {
+            // 曲が替わったら、ページ本体は外す (最後に記録した姿のまま、ジャケットと一緒に閉じながら動く)
+            if (lyricsP > 0.001f && lyricsSong != null && lyricsSame) {
                 val hx0 = cx - w / 2f
                 // 歌詞のページ本体。画面には直接描かず、レイヤーに記録して、開いた本の台紙に貼る (反射にも映る)。
                 // 触っての操作 (スクロール・行タップ) は、この位置で受ける
@@ -1131,8 +1132,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         .zIndex(9.5f)
                         .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
                         .size(with(density) { w.toDp() })
-                        // 記録のときに画面にも平らに描かれてしまう (曲が替わると中央に残って見えた)。ほぼ透明にして見えなくする。触っての操作はそのまま効く
-                        .graphicsLayer { alpha = 0.003f }
                         .drawWithContent {
                             lyricsLayer.record(this, layoutDirection, IntSize(size.width.roundToInt(), size.height.roundToInt())) { this@drawWithContent.drawContent() }
                         },
