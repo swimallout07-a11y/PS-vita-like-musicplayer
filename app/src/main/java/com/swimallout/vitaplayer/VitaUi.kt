@@ -225,7 +225,6 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import androidx.compose.ui.graphics.layer.toImageBitmap
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.random.Random
