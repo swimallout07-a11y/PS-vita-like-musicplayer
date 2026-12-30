@@ -550,14 +550,20 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     // 歌詞を開いた/裏返した曲を覚えておく。曲が替わったら、新しいジャケットが途中の状態にならないよう、アニメーションなしで元に戻す
     var openedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var flippedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
-    LaunchedEffect(lyricsOpen) { if (lyricsOpen) openedV = state.curV }
+    var openedSong by remember { mutableStateOf<Song?>(null) }
+    LaunchedEffect(lyricsOpen) { if (lyricsOpen) { openedV = state.curV; openedSong = current } }
+    // 裏返し中に歌詞を押したら、先に正面へ戻してから (戻りきる少し手前で) 開く
+    var pendingLyrics by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingLyrics) {
+        if (pendingLyrics) { delay(420); lyricsOpen = true; pendingLyrics = false }
+    }
     LaunchedEffect(flipped) { if (flipped) flippedV = state.curV }
     val lyricsSame = openedV == state.curV
     val flipSame = flippedV == state.curV
     val lyricsP by animateFloatAsState(
         if (lyricsOpen && lyricsSame && screen == Screen.Player && !exiting) 1f else 0f,
         // 再生画面から出るときは、開閉のアニメーションを待たずに、すぐ閉じた状態に戻す (最小化のアニメーションと混ざらないように)
-        if (screen == Screen.Player && !exiting && lyricsSame) tween(850, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(),
+        if (screen == Screen.Player && !exiting) tween(850, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(),
         label = "lyrics",
     )
     BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
@@ -837,7 +843,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, sg.albumId, sg.album)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }))
                                     },
                                     lyricsOpen = lyricsOpen,
-                                    onLyrics = { if (!lyricsOpen) flipped = false; lyricsOpen = !lyricsOpen },
+                                    onLyrics = { if (lyricsOpen) lyricsOpen = false else if (flipped) { flipped = false; pendingLyrics = true } else lyricsOpen = true },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
                                 Screen.Queue -> QueueScreen(pc, state, lib)
@@ -1040,10 +1046,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         side = with(density) { sidePx.toDp() },
                         px = 480,
                         tilt = tilt + (if (isCur) UiSettings.thumbAngle * (1f - p) else 0f),
-                        open = if (isCur) 150f * lyricsP else 0f,
-                        pageLayer = if (isCur) lyricsLayer else null,
+                        // 歌詞を開いたまま曲が替わったら、開いていた方のジャケットが閉じながら左へ動く (新しい曲は閉じたまま)
+                        open = if (e.v == openedV) 150f * lyricsP else 0f,
+                        pageLayer = if (e.v == openedV) lyricsLayer else null,
                         // 最小化したときは、ジャケットの右端を回転の軸にする
-                        pivotX = if (isCur) lerp(1f, 0.5f, p) else 0.5f,
+                        pivotX = if (isCur || (e.v == openedV && lyricsP > 0.001f)) lerp(1f, 0.5f, p) else 0.5f,
                         rotZ = 0f,
                         reflection = if (UiSettings.reflect) 0.3f else 0f,
                         // 再生画面では今まで通り真下に映る。最小化へ向かうと、固定の水面に近づいたぶんだけ水面側の映り込みが現れる
@@ -1113,12 +1120,13 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             }
 
             // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
-            if (lyricsP > 0.001f && current != null) {
+            val lyricsSong = openedSong
+            if (lyricsP > 0.001f && lyricsSong != null) {
                 val hx0 = cx - w / 2f
                 // 歌詞のページ本体。画面には直接描かず、レイヤーに記録して、開いた本の台紙に貼る (反射にも映る)。
                 // 触っての操作 (スクロール・行タップ) は、この位置で受ける
                 LyricsPage(
-                    current, pc,
+                    lyricsSong, pc,
                     Modifier
                         .zIndex(9.5f)
                         .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
@@ -1992,7 +2000,11 @@ private fun ArtWithReflection(
                             }
                             3 -> if (showInfo) texFace(pl.p, S, S) {
                                 // 裏表紙: 曲の情報を、面に直接描く (記録して貼る方式は、うまく出なかった)
-                                drawRect(Brush.verticalGradient(listOf(deepCols.first, deepCols.second)), size = androidx.compose.ui.geometry.Size(S, S))
+                                // 背景: 左右反転して暗くしたジャケット
+                                val abi = artBmp
+                                if (abi != null) withTransform({ scale(-1f, 1f, pivot = Offset(S / 2f, S / 2f)) }) { drawImage(abi.asImageBitmap(), dstSize = IntSize(S.roundToInt(), S.roundToInt())) }
+                                else drawRect(deepCols.first, size = androidx.compose.ui.geometry.Size(S, S))
+                                drawRect(Color.Black.copy(alpha = 0.7f), size = androidx.compose.ui.geometry.Size(S, S))
                                 val nc = drawContext.canvas.nativeCanvas
                                 val padX = 12.dp.toPx(); val padY = 8.dp.toPx()
                                 val lp = android.text.TextPaint().apply { isAntiAlias = true; color = android.graphics.Color.argb(178, 255, 255, 255); textSize = 11.sp.toPx() }
