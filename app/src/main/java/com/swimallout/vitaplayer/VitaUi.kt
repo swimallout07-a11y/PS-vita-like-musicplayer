@@ -225,6 +225,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.layer.toImageBitmap
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.random.Random
@@ -551,7 +552,10 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     var openedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var flippedV by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var openedSong by remember { mutableStateOf<Song?>(null) }
-    LaunchedEffect(lyricsOpen) { if (lyricsOpen) { openedV = state.curV; openedSong = current } }
+    // 曲が替わるとページ本体は外すが、そのままだと貼ってある中身も消える。外す前に、今のページを画像にして取っておき、閉じるあいだはそれを貼る
+    val lyricsLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    var frozenPage by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(lyricsOpen) { if (lyricsOpen) { openedV = state.curV; openedSong = current; frozenPage = null } }
     // 裏返し中に歌詞を押したら、先に正面へ戻してから (戻りきる少し手前で) 開く
     var pendingLyrics by remember { mutableStateOf(false) }
     LaunchedEffect(pendingLyrics) {
@@ -559,6 +563,11 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
     }
     LaunchedEffect(flipped) { if (flipped) flippedV = state.curV }
     val lyricsSame = openedV == state.curV
+    LaunchedEffect(lyricsSame) {
+        if (!lyricsSame && openedSong != null && lyricsLayer.size.width > 0) {
+            frozenPage = try { lyricsLayer.toImageBitmap() } catch (_: Throwable) { null }
+        }
+    }
     val flipSame = flippedV == state.curV
     val lyricsP by animateFloatAsState(
         if (lyricsOpen && lyricsSame && screen == Screen.Player && !exiting) 1f else 0f,
@@ -567,7 +576,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
         label = "lyrics",
     )
     BackHandler(enabled = lyricsOpen && !exiting) { lyricsOpen = false }
-    val lyricsLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
     val sleepAtNow by pc.sleepAt.collectAsState()
     val flipP by animateFloatAsState(if (flipped && flipSame) 1f else 0f, if (flipSame) tween(520, easing = FastOutSlowInEasing) else androidx.compose.animation.core.snap(), label = "flip")
     val infoCache = remember { mutableStateMapOf<Long, List<Pair<String, String>>>() }
@@ -1049,6 +1057,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         // 歌詞を開いたまま曲が替わったら、開いていた方のジャケットが閉じながら左へ動く (新しい曲は閉じたまま)
                         open = if (e.v == openedV) 150f * lyricsP else 0f,
                         pageLayer = if (e.v == openedV) lyricsLayer else null,
+                        frozenPage = if (e.v == openedV && !lyricsSame) frozenPage else null,
                         // 最小化したときは、ジャケットの右端を回転の軸にする
                         pivotX = if (isCur || (e.v == openedV && lyricsP > 0.001f)) lerp(1f, 0.5f, p) else 0.5f,
                         rotZ = 0f,
@@ -1122,7 +1131,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             // 歌詞のページ: 開いたジャケットの下 (右側) に現れる
             val lyricsSong = openedSong
             // 曲が替わったら、ページ本体は外す (最後に記録した姿のまま、ジャケットと一緒に閉じながら動く)
-            if (lyricsP > 0.001f && lyricsSong != null && lyricsSame) {
+            if (lyricsP > 0.001f && lyricsSong != null && (lyricsSame || frozenPage == null)) {
                 val hx0 = cx - w / 2f
                 // 歌詞のページ本体。画面には直接描かず、レイヤーに記録して、開いた本の台紙に貼る (反射にも映る)。
                 // 触っての操作 (スクロール・行タップ) は、この位置で受ける
@@ -1759,6 +1768,7 @@ private fun ArtWithReflection(
     showInfo: Boolean = false,
     open: Float = 0f,
     pageLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
+    frozenPage: androidx.compose.ui.graphics.ImageBitmap? = null,
     camScale: Float = 1f,
 ) {
     val bmp0 = rememberArt(song, px)
@@ -1993,7 +2003,7 @@ private fun ArtWithReflection(
                             }
                             2 -> pageLayer?.let { ly ->
                                 if (ly.size.width > 0) texFace(pl.p, ly.size.width.toFloat(), ly.size.height.toFloat()) {
-                                    drawLayer(ly)
+                                    if (frozenPage != null) drawImage(frozenPage) else drawLayer(ly)
                                     val lw = ly.size.width.toFloat(); val lh = ly.size.height.toFloat()
                                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f)), startY = 0f, endY = lh), size = androidx.compose.ui.geometry.Size(lw, lh))
                                     if (!mirror) drawRect(Color.White.copy(alpha = 0.45f), size = androidx.compose.ui.geometry.Size(lw, lh), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
