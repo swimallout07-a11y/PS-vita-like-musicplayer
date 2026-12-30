@@ -107,6 +107,75 @@ object Lyrics {
         return null
     }
 
+    // ---- 以下の2つは Lyrica (https://github.com/Wilooper/Lyrica, MIT License, (c) 2026 Wilooper & thinkely) の取得先と手順を参考にした ----
+    private fun httpGet(url: String): String? {
+        val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
+        return try {
+            c.connectTimeout = 8000; c.readTimeout = 12000
+            c.setRequestProperty("User-Agent", "MusicVita/1.0 (local music player)")
+            if (c.responseCode != 200) null else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
+        } catch (_: Throwable) { null } finally { c.disconnect() }
+    }
+
+    private fun msToLrc(ms: Long): String {
+        val cs = (ms / 10) % 100; val s = (ms / 1000) % 60; val m = ms / 60000
+        return "[%02d:%02d.%02d]".format(m, s, cs)
+    }
+
+    /** lrcmux (Musixmatch の集約API、キー不要)。行ごとの同期つき */
+    private fun fromLrcmux(s: Song): String? {
+        try {
+            val body = httpGet("https://api.lrcmux.dev/get?artist=${enc(s.artist)}&title=${enc(s.title)}&sources=musixmatch&format=json&level=line") ?: return null
+            val o = JSONObject(body)
+            val lines = o.optJSONArray("lines") ?: return null
+            val d = o.optJSONObject("track")?.optLong("duration") ?: 0L
+            // 長さが分かるときは、違う曲を除くために照合する (秒/ミリ秒どちらでも来うる)
+            if (d > 0) { val sec = if (d > 10000) d / 1000 else d; if (kotlin.math.abs(sec - s.durationMs / 1000) > 8) return null }
+            val sb = StringBuilder()
+            var timed = 0
+            for (i in 0 until lines.length()) {
+                val ln = lines.optJSONObject(i) ?: continue
+                val text = ln.optString("text")
+                if (ln.has("start") && !ln.isNull("start")) { sb.append(msToLrc(ln.optLong("start"))); timed++ }
+                sb.append(text).append('\n')
+            }
+            return if (sb.isBlank() || sb.length < 20) null else sb.toString()
+        } catch (_: Throwable) { return null }
+    }
+
+    /** SimpMusic の公開API (YouTube Music の曲ID経由) */
+    private fun fromSimpMusic(s: Song): String? {
+        try {
+            val sb = httpGet("https://api-lyrics.simpmusic.org/v1/search?q=${enc(s.title + " " + s.artist)}") ?: return null
+            val root = JSONObject(sb)
+            val arr = root.optJSONArray("data") ?: return null
+            if (arr.length() == 0) return null
+            fun norm(x: String) = x.lowercase().filter { it.isLetterOrDigit() }
+            val tn = norm(s.title)
+            for (i in 0 until minOf(arr.length(), 5)) {
+                val f = arr.optJSONObject(i) ?: continue
+                val nm = norm(f.optString("title", f.optString("songTitle")))
+                if (tn.isEmpty() || !(nm.contains(tn) || tn.contains(nm))) continue
+                val dur = f.optLong("durationSeconds", f.optLong("duration", 0L))
+                if (dur > 0 && kotlin.math.abs(dur - s.durationMs / 1000) > 8) continue
+                // 検索結果にそのまま歌詞が入っているものと、曲IDで取り直すものがある
+                var d: JSONObject? = f
+                if (!f.has("syncedLyrics") && !f.has("plainLyrics")) {
+                    val id = f.optString("videoId", f.optString("id"))
+                    if (id.isBlank()) continue
+                    val r = httpGet("https://api-lyrics.simpmusic.org/v1/$id") ?: continue
+                    val dd = JSONObject(r).opt("data")
+                    d = when (dd) { is JSONObject -> dd; is org.json.JSONArray -> dd.optJSONObject(0); else -> null }
+                }
+                val synced = d?.optString("syncedLyrics").orEmpty().ifBlank { d?.optString("lrc").orEmpty() }
+                val plain = d?.optString("plainLyrics").orEmpty().ifBlank { d?.optString("lyrics").orEmpty() }
+                val out = synced.ifBlank { plain }
+                if (out.length >= 20) return out
+            }
+            return null
+        } catch (_: Throwable) { return null }
+    }
+
     /**
      * NetEase Cloud Music の公開API (キー不要) から探す。日本語の曲にも強い。
      * 曲名が合い、長さが近いものだけを採用する (別の曲の歌詞が出ないように)。
@@ -189,6 +258,14 @@ object Lyrics {
             f.writeText("NetEase\n$ne")
             none.delete()
             return@withContext parse(ne, "NetEase")
+        }
+        for ((name, fn) in listOf<Pair<String, (Song) -> String?>>("lrcmux" to ::fromLrcmux, "SimpMusic" to ::fromSimpMusic)) {
+            val r = fn(s)
+            if (r != null) {
+                f.writeText("$name\n$r")
+                none.delete()
+                return@withContext parse(r, name)
+            }
         }
         none.writeText("x")
         null
