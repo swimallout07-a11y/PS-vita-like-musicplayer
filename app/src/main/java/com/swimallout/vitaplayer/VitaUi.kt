@@ -1131,6 +1131,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                         .zIndex(9.5f)
                         .offset { IntOffset(hx0.roundToInt(), top.roundToInt()) }
                         .size(with(density) { w.toDp() })
+                        // 記録のときに画面にも平らに描かれてしまう (曲が替わると中央に残って見えた)。ほぼ透明にして見えなくする。触っての操作はそのまま効く
+                        .graphicsLayer { alpha = 0.003f }
                         .drawWithContent {
                             lyricsLayer.record(this, layoutDirection, IntSize(size.width.roundToInt(), size.height.roundToInt())) { this@drawWithContent.drawContent() }
                         },
