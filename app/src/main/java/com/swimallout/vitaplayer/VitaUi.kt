@@ -1853,6 +1853,8 @@ private fun ArtWithReflection(
                     for (f in faces) {
                         if (f.kind == 2 && (open < 0.5f || pageLayer == null)) continue
                         if (f.kind == 3 && flip <= 0.001f) continue
+                        // 映り込みでは、厚みの面 (縁・上下) は描かない。薄い線が透けて見えるため
+                        if (mirror && f.kind == 4) continue
                         // 面の中心と法線を回す
                         var cx = 0f; var cy = 0f; var cz = 0f
                         for (i in 0 until 4) { cx += f.c[i * 3]; cy += f.c[i * 3 + 1]; cz += f.c[i * 3 + 2] }
@@ -1971,7 +1973,7 @@ private fun ArtWithReflection(
                                     drawLayer(ly)
                                     val lw = ly.size.width.toFloat(); val lh = ly.size.height.toFloat()
                                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f)), startY = 0f, endY = lh), size = androidx.compose.ui.geometry.Size(lw, lh))
-                                    drawRect(Color.White.copy(alpha = 0.45f), size = androidx.compose.ui.geometry.Size(lw, lh), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                                    if (!mirror) drawRect(Color.White.copy(alpha = 0.45f), size = androidx.compose.ui.geometry.Size(lw, lh), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
                                 }
                             }
                             3 -> if (infoLayer.size.width > 0) texFace(pl.p, infoLayer.size.width.toFloat(), infoLayer.size.height.toFloat()) { drawLayer(infoLayer) }
@@ -2009,7 +2011,7 @@ private fun ArtWithReflection(
                 if (waterAlpha > 0.01f) mirrorPass(S + waterGap.toPx() / 2f, waterAlpha, 0.62f, S * 0.62f)
             }
             // 裏表紙の曲情報。画面には出さず、記録しておいて、本の面に貼る
-            if (back != null && flip > 0.001f) {
+            if (back != null) {
                 Box(
                     Modifier
                         .layout { m, _ ->
