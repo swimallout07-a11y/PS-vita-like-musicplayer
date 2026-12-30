@@ -2063,7 +2063,8 @@ private fun ArtWithReflection(
                 fun mirrorPass(G: Float, alpha: Float, strength: Float, len: Float) {
                     if (alpha <= 0.005f || len <= 1f) return
                     val y0 = 2f * G - S
-                    val bounds = androidx.compose.ui.geometry.Rect(-2f * S, y0, 3f * S, y0 + len)
+                    // 端の1行が、マスクに半端にしか覆われず、細い線になって残ることがあった。層もマスクも少し大きめにして、端をマスクの外へ出す
+                    val bounds = androidx.compose.ui.geometry.Rect(-2f * S, y0, 3f * S, y0 + len + 4f)
                     drawContext.canvas.saveLayer(bounds, androidx.compose.ui.graphics.Paint().apply { this.alpha = alpha })
                     clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawBook(true, G) }
                     drawRect(
@@ -2071,7 +2072,7 @@ private fun ArtWithReflection(
                             listOf(Color.White.copy(alpha = if (strength > 0.5f) 0.78f else 0.3f), Color.Transparent),
                             startY = y0, endY = y0 + len,
                         ),
-                        topLeft = Offset(bounds.left, y0), size = androidx.compose.ui.geometry.Size(bounds.width, len),
+                        topLeft = Offset(bounds.left, y0 - 4f), size = androidx.compose.ui.geometry.Size(bounds.width, len + 12f),
                         blendMode = BlendMode.DstIn,
                     )
                     drawContext.canvas.restore()
