@@ -134,8 +134,8 @@ object Lyrics {
     private fun fromLrcmux(s: Song): String? {
         try {
             val a0 = enc(s.artist); val t0 = enc(s.title)
-            val body = httpGet("https://api.lrcmux.dev/get?artist=$a0&title=$t0&sources=musixmatch&format=json&level=line")
-                ?: httpGet("https://api.lrcmux.dev/get?artist=$a0&title=$t0&sources=musixmatch&format=json")
+            // 取得元の指定 (sources=musixmatch) は、いまは受け付けられない ("invalid source")。指定しないで探す
+            val body = httpGet("https://api.lrcmux.dev/get?artist=$a0&title=$t0&format=json&level=line")
                 ?: httpGet("https://api.lrcmux.dev/get?artist=$a0&title=$t0") ?: return null
             val o = JSONObject(body)
             val lines = o.optJSONArray("lines") ?: run { note("lrcmux: 歌詞なし (${body.take(60)})"); return null }
@@ -211,9 +211,15 @@ object Lyrics {
         }
         try {
             val dur = s.durationMs / 1000
-            val q = "${s.title} ${s.artist}".trim()
-            val body = call("https://music.163.com/api/search/get", "s=${enc(q)}&type=1&limit=10&offset=0") ?: return null
-            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: run { note("NetEase: 検索結果なし (${body.take(60)})"); return null }
+            // 短い曲名 (「光」など) は、曲名+アーティストだけだと別の曲ばかり返るので、曲名だけの検索も重ねる
+            val songs = org.json.JSONArray()
+            val seen = HashSet<Long>()
+            for (q in listOf("${s.title} ${s.artist}".trim(), s.title.trim())) {
+                val body = call("https://music.163.com/api/search/get", "s=${enc(q)}&type=1&limit=20&offset=0") ?: continue
+                val arr = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: continue
+                for (i in 0 until arr.length()) { val o = arr.optJSONObject(i) ?: continue; if (seen.add(o.optLong("id"))) songs.put(o) }
+            }
+            if (songs.length() == 0) { note("NetEase: 検索結果なし"); return null }
             val tn = norm(s.title)
             var bestId = -1L
             val cand = ArrayList<String>()
@@ -234,7 +240,7 @@ object Lyrics {
                 val score = d.toInt() * 2 + (1 - artistOk) * 5
                 if (score < bestScore) { bestScore = score; bestId = o.optLong("id") }
             }
-            if (bestId < 0) { note("NetEase: 候補なし 自分=${s.title} ${dur}s / ${cand.take(4).joinToString(" | ")}".take(220)); return null }
+            if (bestId < 0) { note("NetEase: 候補なし 自分=${s.title} ${dur}s / ${cand.take(8).joinToString(" | ")}".take(300)); return null }
             val lj = call("https://music.163.com/api/song/lyric?id=$bestId&lv=-1&kv=-1&tv=-1", null) ?: return null
             val lrc = JSONObject(lj).optJSONObject("lrc")?.optString("lyric")?.trim().orEmpty()
             if (lrc.isBlank() || lrc.length < 20 || lrc.contains("纯音乐")) return null
@@ -277,7 +283,7 @@ object Lyrics {
             none.delete()
             return@withContext parse(ne, "NetEase")
         }
-        for ((name, fn) in listOf<Pair<String, (Song) -> String?>>("lrcmux" to ::fromLrcmux, "SimpMusic" to ::fromSimpMusic)) {
+        for ((name, fn) in listOf<Pair<String, (Song) -> String?>>("lrcmux" to ::fromLrcmux)) {
             val r = fn(s)
             if (r != null) {
                 f.writeText("$name\n$r")
