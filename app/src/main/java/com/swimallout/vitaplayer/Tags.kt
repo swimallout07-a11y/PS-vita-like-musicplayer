@@ -357,25 +357,33 @@ object TagWriter {
                 val ext = name.substringAfterLast('.', "mp3")
                 tmp = File(dir, "${s.id}.$ext")
                 ctx.contentResolver.openInputStream(s.uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-                val af = org.jaudiotagger.audio.AudioFileIO.read(tmp)
-                val tag = af.tagOrCreateAndSetDefault
-                for ((k, v) in changes) {
-                    if (k == "cover") {
-                        // ジャケット: v は画像ファイルのパス。いまの埋め込み画像を置き換える
-                        val img = File(v)
-                        if (img.exists()) {
-                            val art = org.jaudiotagger.tag.images.ArtworkFactory.createArtworkFromFile(img)
-                            try { tag.deleteArtworkField() } catch (_: Exception) {}
-                            tag.setField(art)
+                val isMp4 = ext.lowercase() in setOf("m4a", "mp4", "m4b")
+                try {
+                    val af = org.jaudiotagger.audio.AudioFileIO.read(tmp)
+                    val tag = af.tagOrCreateAndSetDefault
+                    for ((k, v) in changes) {
+                        if (k == "cover") {
+                            // ジャケット: v は画像ファイルのパス。いまの埋め込み画像を置き換える
+                            val img = File(v)
+                            if (img.exists()) {
+                                val art = org.jaudiotagger.tag.images.ArtworkFactory.createArtworkFromFile(img)
+                                try { tag.deleteArtworkField() } catch (_: Exception) {}
+                                tag.setField(art)
+                            }
+                            continue
                         }
-                        continue
+                        val fk = key(k) ?: continue
+                        if (v.isBlank()) {
+                            if (k != "title") try { tag.deleteField(fk) } catch (_: Exception) {}
+                        } else tag.setField(fk, v.trim())
                     }
-                    val fk = key(k) ?: continue
-                    if (v.isBlank()) {
-                        if (k != "title") try { tag.deleteField(fk) } catch (_: Exception) {}
-                    } else tag.setField(fk, v.trim())
+                    af.commit()
+                } catch (e: Throwable) {
+                    // M4A/MP4 は jaudiotagger で扱えないファイルがある (読むとき/書くときに内部で落ちる)。自前の書き換えでやり直す
+                    if (!isMp4) throw e
+                    ctx.contentResolver.openInputStream(s.uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                    tmp.writeBytes(Mp4TagFallback.rewrite(tmp.readBytes(), changes))
                 }
-                af.commit()
                 ctx.contentResolver.openOutputStream(s.uri, "wt")!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
             } catch (e: Throwable) {
                 // どこで失敗したかが分かるように、先頭の数フレームも付ける (jaudiotagger の中か、アプリ側か)
@@ -395,5 +403,110 @@ object TagWriter {
         }
         ArtLoader.clear()
         return Result(songs.size - failed.size, failed)
+    }
+}
+
+/**
+ * M4A/MP4 のタグを自前で書き換える (jaudiotagger が読めない/書けないファイルの予備)。
+ * moov の中の ilst だけを作り直し、moov が mdat より前にあるときは chunk offset (stco/co64) をずらす。音声データは触らない。
+ */
+object Mp4TagFallback {
+    private fun be32(d: ByteArray, o: Int) = ((d[o].toInt() and 255) shl 24) or ((d[o + 1].toInt() and 255) shl 16) or ((d[o + 2].toInt() and 255) shl 8) or (d[o + 3].toInt() and 255)
+    private fun be64(d: ByteArray, o: Int): Long = (be32(d, o).toLong() shl 32) or (be32(d, o + 4).toLong() and 0xFFFFFFFFL)
+    private fun put32(d: ByteArray, o: Int, v: Int) { d[o] = (v ushr 24).toByte(); d[o + 1] = (v ushr 16).toByte(); d[o + 2] = (v ushr 8).toByte(); d[o + 3] = v.toByte() }
+    private fun put64(d: ByteArray, o: Int, v: Long) { put32(d, o, (v ushr 32).toInt()); put32(d, o + 4, v.toInt()) }
+    private fun i32(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+    private fun i16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
+    private fun cc(s: String) = ByteArray(4) { s[it].code.toByte() }
+    private fun box(t: ByteArray, payload: ByteArray): ByteArray = i32(8 + payload.size) + t + payload
+    private fun tag(s: String) = if (s.length == 4) cc(s) else error("bad fourcc")
+
+    private class Atom(val type: String, val start: Int, val size: Int, val hdr: Int)
+
+    private fun children(d: ByteArray, s: Int, e: Int): List<Atom> {
+        val out = ArrayList<Atom>()
+        var i = s
+        while (i + 8 <= e) {
+            var sz = be32(d, i).toLong() and 0xFFFFFFFFL
+            val t = String(d, i + 4, 4, Charsets.ISO_8859_1)
+            var hl = 8
+            if (sz == 1L) { if (i + 16 > e) break; sz = be64(d, i + 8); hl = 16 } else if (sz == 0L) sz = (e - i).toLong()
+            if (sz < hl || i + sz > e) break
+            out += Atom(t, i, sz.toInt(), hl)
+            i += sz.toInt()
+        }
+        return out
+    }
+
+    private val names = mapOf(
+        "title" to "\u00A9nam", "artist" to "\u00A9ART", "album" to "\u00A9alb", "albumArtist" to "aART", "genre" to "\u00A9gen", "year" to "\u00A9day",
+        "titleSort" to "sonm", "artistSort" to "soar", "albumArtistSort" to "soaa", "albumSort" to "soal", "track" to "trkn", "disc" to "disk", "cover" to "covr",
+    )
+    private fun dataBox(flag: Int, payload: ByteArray) = box(cc("data"), i32(flag) + i32(0) + payload)
+
+    private fun makeItem(k: String, v: String, img: ByteArray?): ByteArray? {
+        val t = tag(names[k] ?: return null)
+        return when (k) {
+            "cover" -> { val im = img ?: return null; val fl = if (im.size > 4 && im[0] == 0x89.toByte() && im[1] == 'P'.code.toByte()) 14 else 13; box(t, dataBox(fl, im)) }
+            "track" -> { val a = v.substringBefore('/').trim().toIntOrNull() ?: 0; val b = v.substringAfter('/', "").trim().toIntOrNull() ?: 0; box(t, dataBox(0, i16(0) + i16(a) + i16(b) + i16(0))) }
+            "disc" -> { val a = v.substringBefore('/').trim().toIntOrNull() ?: 0; val b = v.substringAfter('/', "").trim().toIntOrNull() ?: 0; box(t, dataBox(0, i16(0) + i16(a) + i16(b))) }
+            else -> box(t, dataBox(1, v.trim().toByteArray(Charsets.UTF_8)))
+        }
+    }
+
+    private fun patchOffsets(m: ByteArray, delta: Int) {
+        fun walk(s: Int, e: Int) {
+            for (a in children(m, s, e)) {
+                when (a.type) {
+                    "trak", "mdia", "minf", "stbl" -> walk(a.start + a.hdr, a.start + a.size)
+                    "stco" -> { val n = be32(m, a.start + a.hdr + 4); for (j in 0 until n) { val o = a.start + a.hdr + 8 + 4 * j; if (o + 4 > a.start + a.size) break; put32(m, o, be32(m, o) + delta) } }
+                    "co64" -> { val n = be32(m, a.start + a.hdr + 4); for (j in 0 until n) { val o = a.start + a.hdr + 8 + 8 * j; if (o + 8 > a.start + a.size) break; put64(m, o, be64(m, o) + delta) } }
+                }
+            }
+        }
+        walk(8, m.size)
+    }
+
+    /** d: ファイル全体。changes: apply() と同じキー。cover の値は画像ファイルのパス。戻り値は書き換え後のファイル全体 */
+    fun rewrite(d: ByteArray, changes: Map<String, String>): ByteArray {
+        val top = children(d, 0, d.size)
+        val mo = top.firstOrNull { it.type == "moov" } ?: error("moov なし")
+        val moov = d.copyOfRange(mo.start, mo.start + mo.size)
+        val kids = children(moov, mo.hdr, moov.size)
+        val udta = kids.firstOrNull { it.type == "udta" }
+        val oldItems = ArrayList<Pair<String, ByteArray>>()
+        var metaOther = ByteArray(0)
+        var udtaOther = ByteArray(0)
+        if (udta != null) {
+            for (u in children(moov, udta.start + udta.hdr, udta.start + udta.size)) {
+                if (u.type != "meta") { udtaOther += moov.copyOfRange(u.start, u.start + u.size); continue }
+                for (c in children(moov, u.start + u.hdr + 4, u.start + u.size)) {
+                    if (c.type == "ilst") {
+                        for (it in children(moov, c.start + c.hdr, c.start + c.size)) oldItems += it.type to moov.copyOfRange(it.start, it.start + it.size)
+                    } else if (c.type != "free") metaOther += moov.copyOfRange(c.start, c.start + c.size)
+                }
+            }
+        }
+        if (metaOther.isEmpty()) metaOther = box(cc("hdlr"), i32(0) + i32(0) + cc("mdir") + cc("appl") + ByteArray(8) + byteArrayOf(0))
+        val drop = changes.keys.mapNotNull { names[it] }.toSet()
+        var ilstBody = ByteArray(0)
+        for ((t, b) in oldItems) if (t !in drop) ilstBody += b
+        for ((k, v) in changes) {
+            if (k == "cover") {
+                val f = java.io.File(v)
+                if (f.exists()) makeItem(k, "", f.readBytes())?.let { ilstBody += it }
+            } else if (v.isNotBlank()) makeItem(k, v, null)?.let { ilstBody += it }
+        }
+        val meta = box(cc("meta"), i32(0) + metaOther + box(cc("ilst"), ilstBody))
+        val newUdta = box(cc("udta"), udtaOther + meta)
+        var body = ByteArray(0)
+        for (k in kids) if (k.type != "udta") body += moov.copyOfRange(k.start, k.start + k.size)
+        val newMoov = box(cc("moov"), body + newUdta)
+        val delta = newMoov.size - mo.size
+        val mdat = top.firstOrNull { it.type == "mdat" }
+        if (delta != 0 && mdat != null && mo.start < mdat.start) patchOffsets(newMoov, delta)
+        val out = java.io.ByteArrayOutputStream(d.size + maxOf(delta, 0))
+        out.write(d, 0, mo.start); out.write(newMoov); out.write(d, mo.start + mo.size, d.size - mo.start - mo.size)
+        return out.toByteArray()
     }
 }
