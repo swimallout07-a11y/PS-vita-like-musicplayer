@@ -850,6 +850,8 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                         groupMenu(ss, listOf("アルバムを表示" to { push(Screen.Songs(null, sg.albumId, sg.album)) }, "タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }))
                                     },
                                     lyricsOpen = lyricsOpen,
+                                    // 歌詞を開いたまま曲送りしたら、先にその場で閉じてから曲を替える
+                                    onSkip = { act -> if (lyricsOpen) { lyricsOpen = false; scope.launch { delay(520); act() } } else act() },
                                     onLyrics = { if (lyricsOpen) lyricsOpen = false else if (flipped) { flipped = false; pendingLyrics = true } else lyricsOpen = true },
                                 )
                                 Screen.Equalizer -> EqualizerScreen()
@@ -2568,6 +2570,7 @@ private fun PlayerScreen(
     onArtistLong: (Song) -> Unit,
     onAlbumLong: (Song) -> Unit,
     lyricsOpen: Boolean,
+    onSkip: (() -> Unit) -> Unit,
     onLyrics: () -> Unit,
 ) {
     var pos by remember { mutableLongStateOf(0L) }
@@ -2635,11 +2638,11 @@ private fun PlayerScreen(
 
     val controls: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlossButton(Modifier.weight(1f), enabled = state.hasPrevious, onClick = { if (UiSettings.restartOnPrev) pc.previous() else pc.previousItem() }) { TransportIcon(Transport.Prev) }
+            GlossButton(Modifier.weight(1f), enabled = state.hasPrevious, onClick = { onSkip { if (UiSettings.restartOnPrev) pc.previous() else pc.previousItem() } }) { TransportIcon(Transport.Prev) }
             GlossButton(Modifier.weight(1f), onClick = { pc.togglePlay() }) {
                 TransportIcon(if (state.isPlaying) Transport.Pause else Transport.Play)
             }
-            GlossButton(Modifier.weight(1f), enabled = state.hasNext, onClick = { pc.next() }) { TransportIcon(Transport.Next) }
+            GlossButton(Modifier.weight(1f), enabled = state.hasNext, onClick = { onSkip { pc.next() } }) { TransportIcon(Transport.Next) }
         }
     }
 
