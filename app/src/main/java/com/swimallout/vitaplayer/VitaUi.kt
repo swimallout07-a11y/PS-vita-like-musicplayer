@@ -606,7 +606,14 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
             val res = withContext(Dispatchers.IO) { TagWriter.apply(ctx, songs, ch) { n -> saving = "$n / ${songs.size}" } }
             saving = null
             val msg = if (res.failed.isEmpty()) "${res.ok}曲のタグを保存しました"
-            else "${res.ok}曲保存、${res.failed.size}曲失敗: ${res.failed.first()}"
+            else {
+                // 長いと途中で切れるので、詳細はクリップボードに入れる (貼り付けて送れる)
+                try {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("tag error", res.failed.joinToString("\n")))
+                } catch (_: Throwable) {}
+                "${res.ok}曲保存、${res.failed.size}曲失敗。エラー詳細をコピーしました (貼り付けて送れます)"
+            }
             android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
             reloadTick++
         }

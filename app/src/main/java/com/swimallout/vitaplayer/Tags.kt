@@ -378,7 +378,9 @@ object TagWriter {
                 af.commit()
                 ctx.contentResolver.openOutputStream(s.uri, "wt")!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
             } catch (e: Throwable) {
-                failed += "${s.title}: ${e.javaClass.simpleName} ${e.message ?: ""}".take(120)
+                // どこで失敗したかが分かるように、先頭の数フレームも付ける (jaudiotagger の中か、アプリ側か)
+                val where = e.stackTrace.take(3).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+                failed += "${s.title}: ${e.javaClass.simpleName} ${e.message ?: ""} @ $where".take(300)
             } finally {
                 tmp?.delete()
             }
