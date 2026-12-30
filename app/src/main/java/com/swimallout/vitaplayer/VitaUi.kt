@@ -4869,6 +4869,15 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
             !loaded.first -> Text("歌詞を探しています…", color = ink.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
             res == null -> Column(Modifier.align(Alignment.Center).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("歌詞が見つかりませんでした", color = ink.copy(alpha = 0.85f), fontSize = 13.sp)
+                // 確認用: どの取得先がなぜ失敗したか (タップでコピー)
+                val dbgText = Lyrics.debug
+                if (dbgText.isNotBlank()) {
+                    val cm = LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    Text(
+                        dbgText.trim(), color = ink.copy(alpha = 0.6f), fontSize = 9.sp, lineHeight = 11.sp,
+                        modifier = Modifier.padding(top = 6.dp).clickable { cm.setPrimaryClip(android.content.ClipData.newPlainText("lyrics debug", dbgText)) },
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "ネットで再検索", color = ink, fontSize = 12.sp,

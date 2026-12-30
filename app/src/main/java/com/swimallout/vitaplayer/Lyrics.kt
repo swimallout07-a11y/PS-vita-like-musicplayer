@@ -79,6 +79,12 @@ object Lyrics {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    // 確認用: 探した結果の記録 (見つからなかったとき、画面に出す)
+    private val dbg = StringBuilder()
+    @Volatile var debug: String = ""
+    private fun note(s: String) { synchronized(dbg) { dbg.append(s).append('\n') } }
+    private fun host(u: String) = runCatching { java.net.URL(u).host }.getOrDefault(u.take(30))
+
     private fun fromLrclib(s: Song): String? {
         val dur = (s.durationMs / 1000).toInt()
         val base = "https://lrclib.net/api"
@@ -113,8 +119,9 @@ object Lyrics {
         return try {
             c.connectTimeout = 8000; c.readTimeout = 12000
             c.setRequestProperty("User-Agent", "MusicVita/1.0 (local music player)")
-            if (c.responseCode != 200) null else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
-        } catch (_: Throwable) { null } finally { c.disconnect() }
+            val rc = c.responseCode
+            if (rc != 200) { note("${host(url)}: HTTP $rc"); null } else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
+        } catch (e: Throwable) { note("${host(url)}: ${e.javaClass.simpleName} ${e.message ?: ""}".take(90)); null } finally { c.disconnect() }
     }
 
     private fun msToLrc(ms: Long): String {
@@ -127,10 +134,10 @@ object Lyrics {
         try {
             val body = httpGet("https://api.lrcmux.dev/get?artist=${enc(s.artist)}&title=${enc(s.title)}&sources=musixmatch&format=json&level=line") ?: return null
             val o = JSONObject(body)
-            val lines = o.optJSONArray("lines") ?: return null
+            val lines = o.optJSONArray("lines") ?: run { note("lrcmux: 歌詞なし (${body.take(60)})"); return null }
             val d = o.optJSONObject("track")?.optLong("duration") ?: 0L
             // 長さが分かるときは、違う曲を除くために照合する (秒/ミリ秒どちらでも来うる)
-            if (d > 0) { val sec = if (d > 10000) d / 1000 else d; if (kotlin.math.abs(sec - s.durationMs / 1000) > 8) return null }
+            if (d > 0) { val sec = if (d > 10000) d / 1000 else d; if (kotlin.math.abs(sec - s.durationMs / 1000) > 8) { note("lrcmux: 長さが違う ($sec 秒)"); return null } }
             val sb = StringBuilder()
             var timed = 0
             for (i in 0 until lines.length()) {
@@ -148,8 +155,8 @@ object Lyrics {
         try {
             val sb = httpGet("https://api-lyrics.simpmusic.org/v1/search?q=${enc(s.title + " " + s.artist)}") ?: return null
             val root = JSONObject(sb)
-            val arr = root.optJSONArray("data") ?: return null
-            if (arr.length() == 0) return null
+            val arr = root.optJSONArray("data") ?: run { note("simpmusic: データなし (${sb.take(60)})"); return null }
+            if (arr.length() == 0) { note("simpmusic: 0件"); return null }
             fun norm(x: String) = x.lowercase().filter { it.isLetterOrDigit() }
             val tn = norm(s.title)
             for (i in 0 until minOf(arr.length(), 5)) {
@@ -194,14 +201,15 @@ object Lyrics {
                     c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     c.outputStream.use { it.write(post.toByteArray()) }
                 }
-                if (c.responseCode != 200) null else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
-            } catch (_: Throwable) { null } finally { c.disconnect() }
+                val rc = c.responseCode
+                if (rc != 200) { note("${host(url)}: HTTP $rc"); null } else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
+            } catch (e: Throwable) { note("${host(url)}: ${e.javaClass.simpleName} ${e.message ?: ""}".take(90)); null } finally { c.disconnect() }
         }
         try {
             val dur = s.durationMs / 1000
             val q = "${s.title} ${s.artist}".trim()
             val body = call("https://music.163.com/api/search/get", "s=${enc(q)}&type=1&limit=10&offset=0") ?: return null
-            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: return null
+            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: run { note("NetEase: 検索結果なし (${body.take(60)})"); return null }
             val tn = norm(s.title)
             var bestId = -1L
             var bestScore = Int.MAX_VALUE
@@ -221,7 +229,7 @@ object Lyrics {
                 val score = d.toInt() * 2 + (1 - artistOk) * 5
                 if (score < bestScore) { bestScore = score; bestId = o.optLong("id") }
             }
-            if (bestId < 0) return null
+            if (bestId < 0) { note("NetEase: 曲名/長さが合う候補なし (${songs.length()}件中)"); return null }
             val lj = call("https://music.163.com/api/song/lyric?id=$bestId&lv=-1&kv=-1&tv=-1", null) ?: return null
             val lrc = JSONObject(lj).optJSONObject("lrc")?.optString("lyric")?.trim().orEmpty()
             if (lrc.isBlank() || lrc.length < 20 || lrc.contains("纯音乐")) return null
@@ -241,6 +249,7 @@ object Lyrics {
             val src = t.substringBefore('\n')
             return@withContext parse(t.substringAfter('\n', ""), src)
         }
+        synchronized(dbg) { dbg.setLength(0) }
         // 1. 埋め込み
         val emb = try { readEmbedded(ctx, s) } catch (_: Throwable) { null }
         if (emb != null) {
@@ -256,6 +265,7 @@ object Lyrics {
             none.delete()
             return@withContext parse(net, "LRCLIB")
         }
+        note("LRCLIB: 見つからず")
         val ne = fromNetEase(s)
         if (ne != null) {
             f.writeText("NetEase\n$ne")
@@ -271,6 +281,7 @@ object Lyrics {
             }
         }
         none.writeText(NONE_VER)
+        debug = synchronized(dbg) { dbg.toString() }
         null
     }
 
