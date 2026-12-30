@@ -229,6 +229,8 @@ object Lyrics {
         } catch (_: Throwable) { return null }
     }
 
+    private const val NONE_VER = "v2-netease-lrcmux-simpmusic"
+
     /** 歌詞を読み込む。結果は端末内に保存して、次からは通信しない。見つからないときは null。 */
     suspend fun load(ctx: Context, s: Song, retryNet: Boolean = false): Result? = withContext(Dispatchers.IO) {
         val d = dir(ctx)
@@ -246,7 +248,8 @@ object Lyrics {
             return@withContext parse(emb, "埋め込み")
         }
         // 2. LRCLIB (前に見つからなかった曲は、7日たつまで探し直さない)
-        if (!retryNet && none.exists() && System.currentTimeMillis() - none.lastModified() < 7 * 24 * 3600_000L) return@withContext null
+        // 探す先を増やしたときに、前の版で見つからなかった曲も探し直せるよう、印に探した版を書いておく (版が違えば無視する)
+        if (!retryNet && none.exists() && runCatching { none.readText() }.getOrNull() == NONE_VER && System.currentTimeMillis() - none.lastModified() < 7 * 24 * 3600_000L) return@withContext null
         val net = fromLrclib(s)
         if (net != null) {
             f.writeText("LRCLIB\n$net")
@@ -267,7 +270,7 @@ object Lyrics {
                 return@withContext parse(r, name)
             }
         }
-        none.writeText("x")
+        none.writeText(NONE_VER)
         null
     }
 
