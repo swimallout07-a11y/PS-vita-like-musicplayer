@@ -4859,6 +4859,29 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
         value = false to null
         value = true to Lyrics.load(ctx, song, retryNet = retry > 0)
     }
+    var manualDialog by remember(song.id) { mutableStateOf(false) }
+    // .lrc / .txt を選んで歌詞にする
+    val pickLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val txt = try { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes().take(1_000_000).toByteArray(), Charsets.UTF_8) } } catch (_: Throwable) { null }
+            if (!txt.isNullOrBlank()) { Lyrics.saveManual(ctx, song, txt); retry++ }
+        }
+    }
+    if (manualDialog) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { manualDialog = false },
+            title = { Text("歌詞を貼り付け") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 320.dp),
+                    placeholder = { Text("歌詞をここに貼り付け (LRC形式なら、時間に合わせて動きます)") },
+                )
+            },
+            confirmButton = { TextButton(onClick = { Lyrics.saveManual(ctx, song, text); manualDialog = false; retry++ }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { manualDialog = false }) { Text("やめる") } },
+        )
+    }
     val colors = rememberGlowColors(song)
     val (paper, ink) = remember(colors) { lyricsColors(colors.firstOrNull() ?: Color(0xFF555555)) }
     Box(
@@ -4883,6 +4906,17 @@ private fun LyricsPage(song: Song, pc: PlayerController, modifier: Modifier) {
                     "ネットで再検索", color = ink, fontSize = 12.sp,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { retry++ }.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "貼り付け", color = ink, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { manualDialog = true }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    Text(
+                        "ファイルから", color = ink, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.18f)).clickable { pickLrc.launch(arrayOf("*/*")) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
             else -> {
                 val ls = rememberLazyListState()

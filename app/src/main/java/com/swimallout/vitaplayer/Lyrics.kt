@@ -255,6 +255,9 @@ object Lyrics {
         val d = dir(ctx)
         val f = File(d, "${s.id}.txt")
         val none = File(d, "${s.id}.none")
+        // 自分で貼り付けた/選んだ歌詞は、いつでも最優先 (ネットの再検索では消えない)
+        val man = File(d, "${s.id}.manual.txt")
+        if (man.exists()) { parse(man.readText(), "手入力")?.let { return@withContext it } }
         if (!retryNet && f.exists()) {
             val t = f.readText()
             val src = t.substringBefore('\n')
@@ -296,9 +299,16 @@ object Lyrics {
         null
     }
 
+    /** 手で入れた歌詞 (LRC でも普通の文章でもよい) を保存する。空なら削除。 */
+    fun saveManual(ctx: Context, s: Song, text: String) {
+        val m = File(dir(ctx), "${s.id}.manual.txt")
+        if (text.isBlank()) m.delete() else m.writeText(text.trim() + "\n")
+    }
+
     /** 埋め込みでない保存済みの歌詞を消して、次回また探す。 */
     fun forget(ctx: Context, s: Song) {
         File(dir(ctx), "${s.id}.txt").delete()
         File(dir(ctx), "${s.id}.none").delete()
+        File(dir(ctx), "${s.id}.manual.txt").delete()
     }
 }
