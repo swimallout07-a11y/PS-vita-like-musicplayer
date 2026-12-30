@@ -2024,7 +2024,8 @@ private fun ArtWithReflection(
             if (back != null) {
                 Box(
                     Modifier
-                        // 歌詞ページと同じ作り: 実寸で置き、記録だけして画面には描かない
+                        // 歌詞ページと同じ作り: 実寸で置いて記録する。記録のときに画面にも描かれてしまうので、ほぼ透明にして見えなくする
+                        .graphicsLayer { alpha = 0.003f }
                         .size(side)
                         .drawWithContent {
                             infoLayer.record(this, layoutDirection, IntSize(sidePx, sidePx)) { this@drawWithContent.drawContent() }

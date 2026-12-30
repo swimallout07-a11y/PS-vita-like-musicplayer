@@ -107,6 +107,59 @@ object Lyrics {
         return null
     }
 
+    /**
+     * NetEase Cloud Music の公開API (キー不要) から探す。日本語の曲にも強い。
+     * 曲名が合い、長さが近いものだけを採用する (別の曲の歌詞が出ないように)。
+     */
+    private fun fromNetEase(s: Song): String? {
+        fun norm(x: String) = x.lowercase().filter { it.isLetterOrDigit() }
+        fun call(url: String, post: String?): String? {
+            val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
+            return try {
+                c.connectTimeout = 8000; c.readTimeout = 10000
+                c.setRequestProperty("Referer", "https://music.163.com")
+                c.setRequestProperty("Cookie", "appver=2.0.2")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                if (post != null) {
+                    c.requestMethod = "POST"; c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    c.outputStream.use { it.write(post.toByteArray()) }
+                }
+                if (c.responseCode != 200) null else c.inputStream.use { String(it.readBytes().let { b -> if (b.size > 2_000_000) ByteArray(0) else b }) }
+            } catch (_: Throwable) { null } finally { c.disconnect() }
+        }
+        try {
+            val dur = s.durationMs / 1000
+            val q = "${s.title} ${s.artist}".trim()
+            val body = call("https://music.163.com/api/search/get", "s=${enc(q)}&type=1&limit=10&offset=0") ?: return null
+            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: return null
+            val tn = norm(s.title)
+            var bestId = -1L
+            var bestScore = Int.MAX_VALUE
+            for (i in 0 until songs.length()) {
+                val o = songs.optJSONObject(i) ?: continue
+                val name = norm(o.optString("name"))
+                if (tn.isEmpty() || !(name.contains(tn) || tn.contains(name))) continue
+                val d = kotlin.math.abs(o.optLong("duration") / 1000 - dur)
+                if (d > 6) continue
+                val ar = o.optJSONArray("artists")
+                var artistOk = 0
+                if (ar != null) for (j in 0 until ar.length()) {
+                    val an = norm(ar.optJSONObject(j)?.optString("name") ?: "")
+                    val sa = norm(s.artist)
+                    if (an.isNotEmpty() && sa.isNotEmpty() && (sa.contains(an) || an.contains(sa))) artistOk = 1
+                }
+                val score = d.toInt() * 2 + (1 - artistOk) * 5
+                if (score < bestScore) { bestScore = score; bestId = o.optLong("id") }
+            }
+            if (bestId < 0) return null
+            val lj = call("https://music.163.com/api/song/lyric?id=$bestId&lv=-1&kv=-1&tv=-1", null) ?: return null
+            val lrc = JSONObject(lj).optJSONObject("lrc")?.optString("lyric")?.trim().orEmpty()
+            if (lrc.isBlank() || lrc.length < 20 || lrc.contains("纯音乐")) return null
+            return lrc
+        } catch (_: Throwable) { return null }
+    }
+
     /** 歌詞を読み込む。結果は端末内に保存して、次からは通信しない。見つからないときは null。 */
     suspend fun load(ctx: Context, s: Song, retryNet: Boolean = false): Result? = withContext(Dispatchers.IO) {
         val d = dir(ctx)
@@ -130,6 +183,12 @@ object Lyrics {
             f.writeText("LRCLIB\n$net")
             none.delete()
             return@withContext parse(net, "LRCLIB")
+        }
+        val ne = fromNetEase(s)
+        if (ne != null) {
+            f.writeText("NetEase\n$ne")
+            none.delete()
+            return@withContext parse(ne, "NetEase")
         }
         none.writeText("x")
         null
