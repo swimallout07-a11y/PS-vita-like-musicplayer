@@ -1838,7 +1838,7 @@ private fun ArtWithReflection(
                 )
                 val faces = box(t, 2f * t, true,
                     Face(floatArrayOf(0f, 0f, 2f * t, S, 0f, 2f * t, S, S, 2f * t, 0f, S, 2f * t), floatArrayOf(0f, 0f, 1f), 0, true, Color.Unspecified),
-                    Face(floatArrayOf(S, 0f, t, 0f, 0f, t, 0f, S, t, S, S, t), floatArrayOf(0f, 0f, -1f), 1, true, Color.Unspecified),
+                    Face(floatArrayOf(0f, 0f, t, S, 0f, t, S, S, t, 0f, S, t), floatArrayOf(0f, 0f, -1f), 1, true, Color.Unspecified),
                 ) + box(0f, t, false,
                     Face(floatArrayOf(0f, S, 0f, S, S, 0f, S, 0f, 0f, 0f, 0f, 0f), floatArrayOf(0f, 0f, -1f), 3, false, Color.Unspecified),
                     Face(floatArrayOf(0f, 0f, t, S, 0f, t, S, S, t, 0f, S, t), floatArrayOf(0f, 0f, 1f), 2, false, Color.Unspecified),
@@ -1899,10 +1899,14 @@ private fun ArtWithReflection(
                     if (neon <= 0.01f || neonCol == null) return
                     // 厚みの中間の面に光を描く (表紙の面より奥なので、縁の外側だけが見える)
                     val o = FloatArray(3)
-                    val pts = FloatArray(8)
                     val cs = floatArrayOf(0f, 0f, S, 0f, S, S, 0f, S)
+                    // 厚み全体 (0〜2t) に何枚も重ねて、奥行きのある光にする (奥から順に)
+                    val slices = 5
+                    for (sl in 0 until slices) {
+                    val pts = FloatArray(8)
+                    val zz = 2f * t * (sl / (slices - 1).toFloat())
                     for (i in 0 until 4) {
-                        rot(cs[i * 2], cs[i * 2 + 1], 1.5f * t, true, o)
+                        rot(cs[i * 2], cs[i * 2 + 1], zz, true, o)
                         val sc = d / maxOf(d - o[2], d * 0.05f)
                         pts[i * 2] = pivX + o[0] * sc
                         pts[i * 2 + 1] = S / 2f + o[1] * sc
@@ -1915,7 +1919,7 @@ private fun ArtWithReflection(
                                     for (i in layers downTo 1) {
                                         val fr = i / layers.toFloat()
                                         val grow = reach * fr
-                                        val al = (0.50f * neon * neonPulseState.value * (1f - fr) * (1f - fr) + 0.02f * neon).coerceIn(0f, 0.85f)
+                                        val al = ((0.50f * neon * neonPulseState.value * (1f - fr) * (1f - fr) + 0.02f * neon) * 0.42f).coerceIn(0f, 0.85f)
                                         drawRoundRect(
                                             color = androidx.compose.ui.graphics.lerp(neonCol, hot, 1f - fr).copy(alpha = al),
                                             topLeft = Offset(-grow, -grow),
@@ -1932,6 +1936,7 @@ private fun ArtWithReflection(
                                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = S * 0.012f),
                                     )
                                 }
+                    }
                     }
                 }
 
@@ -1979,7 +1984,12 @@ private fun ArtWithReflection(
                             3 -> if (infoLayer.size.width > 0) texFace(pl.p, infoLayer.size.width.toFloat(), infoLayer.size.height.toFloat()) { drawLayer(infoLayer) }
                             else -> {
                                 val base = f.col
-                                val c = androidx.compose.ui.graphics.lerp(Color.Black, base, pl.shade * (1f - dim.coerceIn(0f, 0.9f)))
+                                var c = androidx.compose.ui.graphics.lerp(Color.Black, base, pl.shade * (1f - dim.coerceIn(0f, 0.9f)))
+                                // ネオン中は側面そのものも光らせる
+                                if (!mirror && neon > 0.01f && neonCol != null) {
+                                    val hotE = androidx.compose.ui.graphics.lerp(neonCol, Color.White, 0.55f)
+                                    c = androidx.compose.ui.graphics.lerp(c, hotE, (0.85f * neon * neonPulseState.value).coerceIn(0f, 0.9f))
+                                }
                                 val path = androidx.compose.ui.graphics.Path().apply {
                                     moveTo(pl.p[0], pl.p[1]); lineTo(pl.p[2], pl.p[3]); lineTo(pl.p[4], pl.p[5]); lineTo(pl.p[6], pl.p[7]); close()
                                 }
@@ -2014,12 +2024,8 @@ private fun ArtWithReflection(
             if (back != null) {
                 Box(
                     Modifier
-                        // 画面の外に置く: 記録のために描かれるが、画面には出ない (出ていたため、最初から見えていた)
-                        .offset { IntOffset(-100000, -100000) }
-                        .layout { m, _ ->
-                            val pl = m.measure(androidx.compose.ui.unit.Constraints.fixed(sidePx, sidePx))
-                            layout(0, 0) { pl.place(0, 0) }
-                        }
+                        // 歌詞ページと同じ作り: 実寸で置き、記録だけして画面には描かない
+                        .size(side)
                         .drawWithContent {
                             infoLayer.record(this, layoutDirection, IntSize(sidePx, sidePx)) { this@drawWithContent.drawContent() }
                         }
