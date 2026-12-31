@@ -5078,7 +5078,7 @@ private fun LyricsEditor(song: Song, pc: PlayerController, initial: String, onSa
                         .background(if (ptr < lines.size) Color(0xFFA5D63F) else Color.White.copy(alpha = 0.2f))
                         .pointerInput(lines) {
                             // 指が触れた瞬間に記録する (離すのを待たない)
-                            androidx.compose.foundation.gestures.detectTapGestures(onPress = {
+                            detectTapGestures(onPress = {
                                 if (ptr < lines.size) {
                                     stamps[ptr] = (pc.position() - 200).coerceAtLeast(0)
                                     ptr++
