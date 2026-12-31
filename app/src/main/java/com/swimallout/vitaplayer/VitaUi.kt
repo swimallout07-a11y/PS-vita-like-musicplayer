@@ -827,6 +827,7 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
                                     onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
+                                    onPlay = { al -> pc.playQueue(lib.songsOf(null, al.albumId), 0); push(Screen.Player) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 Screen.Formats -> FormatsScreen(lib) { name, list -> push(Screen.SongList(list.map { it.id }, "$name (${list.size})")) }
@@ -2319,10 +2320,11 @@ private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (A
 }
 
 @Composable
-private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
+private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onPlay: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
     val albums = remember(lib, screen) {
         if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist, screen.byTrack)
     }
+    if (UiSettings.designCd) { CdChangerScreen(albums, onOpen, onLong, onPlay); return }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
         VitaList(heads = remember(albums) { albums.map { Gojuon.head(it.sortKey) } }) {
@@ -3651,6 +3653,8 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
 
                 }
                 "player" -> {
+            SectionTitle("デザイン")
+            SettingSwitch("CDチェンジャー風のアルバム一覧 (オフでいつものVita風)", UiSettings.designCd) { UiSettings.designCd = it; UiSettings.save() }
             SectionTitle("再生画面")
             SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
             SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }

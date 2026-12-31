@@ -25,6 +25,7 @@ object UiSettings {
     var glow by mutableIntStateOf(0xFFFFFFFF.toInt())
 
     // 再生
+    var designCd by mutableStateOf(false)           // CDチェンジャー風デザイン
     var keepOn by mutableStateOf(false)
     var reflect by mutableStateOf(true)
     var sides by mutableStateOf(true)
@@ -97,6 +98,7 @@ object UiSettings {
         border = p.getBoolean("border", border)
         tint = p.getInt("tint", tint)
         glow = p.getInt("glow", glow)
+        designCd = p.getBoolean("designCd", designCd)
         keepOn = p.getBoolean("keepOn", keepOn)
         reflect = p.getBoolean("reflect", reflect)
         sides = p.getBoolean("sides", sides)
@@ -150,7 +152,7 @@ object UiSettings {
         prefs?.edit()
             ?.putFloat("opacity", opacity)?.putFloat("refraction", refraction)?.putFloat("reflection", reflection)
             ?.putBoolean("border", border)?.putInt("tint", tint)?.putInt("glow", glow)
-            ?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
+            ?.putBoolean("designCd", designCd)?.putBoolean("keepOn", keepOn)?.putBoolean("reflect", reflect)?.putBoolean("sides", sides)
             ?.putFloat("fling", fling)?.putBoolean("restartOnPrev", restartOnPrev)?.putFloat("thumbAngle", thumbAngle)?.putFloat("frontSize", frontSize)?.putFloat("controlsY", controlsY)?.putFloat("thumbDx", thumbDx)?.putFloat("thumbDy", thumbDy)
             ?.putBoolean("bgAnim", bgAnim)?.putFloat("bgSpeed", bgSpeed)?.putFloat("bgBright", bgBright)?.putBoolean("indexBubble", indexBubble)
             ?.putInt("themeColor", themeColor)?.putInt("themeColor2", themeColor2)
