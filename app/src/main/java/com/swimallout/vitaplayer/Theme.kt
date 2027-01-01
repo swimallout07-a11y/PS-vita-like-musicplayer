@@ -57,7 +57,21 @@ object Theme {
     /** 背景の上に重ねる薄い面 (白or黒の透明) */
     fun wash(alpha: Float): Color = (if (lightBg) Color.Black else Color.White).copy(alpha = alpha)
 
-    val base: Int get() = UiSettings.themeColor.takeIf { it != 0 } ?: DEF
+    /** 水のデザインを使っているか (背景が画像や単色のときは使わない) */
+    val aquaOn: Boolean get() = UiSettings.aqua && UiSettings.bgMode == 0 && !UiSettings.bgImageOn
+
+    private const val AQUA_DEF = 0xFF1C9DB5.toInt()
+
+    val base: Int get() = UiSettings.themeColor.takeIf { it != 0 } ?: (if (aquaOn) AQUA_DEF else DEF)
+
+    /** 水の色 (深い所・中間・浅い所)。テーマ色を選んでいればその色の水になる */
+    fun aqua(): Triple<Color, Color, Color> {
+        if (UiSettings.themeColor == 0) {
+            return Triple(Color(0xFF021428), Color(0xFF065C80), Color(0xFF52CCCC))
+        }
+        val p = parts(base)
+        return Triple(hsv(p[0], p[1], p[2] * 0.16f), hsv(p[0], p[1] * 0.9f, p[2] * 0.58f), hsv(p[0] + 8f, p[1] * 0.5f, minOf(1f, p[2] * 0.95f)))
+    }
     val isDefault: Boolean get() = UiSettings.themeColor == 0 && UiSettings.themeColor2 == 0
 
     /** 背景の縦グラデーション (上=濃い → 下=明るい)。 */
@@ -95,7 +109,7 @@ object Theme {
             2 -> android.graphics.Color.BLACK
             3 -> android.graphics.Color.WHITE
             else -> {
-                if (isDefault) 0xFF6A2DD2.toInt() else {
+                if (aquaOn && UiSettings.themeColor == 0) 0xFF021428.toInt() else if (isDefault) 0xFF6A2DD2.toInt() else {
                     val p = parts(base)
                     hsv(p[0] - 16f, p[1], p[2] * 0.75f).let { android.graphics.Color.argb(255, (it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
                 }
