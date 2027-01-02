@@ -777,7 +777,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
       // ガラスのボタンが透かして見る「背景」。ボタン自身は含めない。
       Box(Modifier.fillMaxSize().layerBackdrop(fullBackdrop)) {
         Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop).background(Theme.brush())) {
-          if (Theme.aquaOn) AquaBackground()
           BackgroundImage()
           // 再生画面だけ: ジャケットの色がゆっくり動く背景 (Apple Music 風)
           ArtBackground(current, visible = screen == Screen.Player && !exiting && !(UiSettings.bgImageOn && UiSettings.bgImgPlayer))
@@ -828,7 +827,6 @@ private fun VitaRoot(pc: PlayerController, resumeTick: Int) {
                                 is Screen.Albums -> AlbumsScreen(
                                     lib, scr,
                                     onLong = { al -> val ss = lib.songsOf(null, al.albumId); groupMenu(ss, listOf("タグを一括編集" to { push(Screen.TagEdit(ss.map { it.id }, "${ss.size}曲")) }, "ライブラリから外す" to { excludeSongs(ss) })) },
-                                    onPlay = { al -> pc.playQueue(lib.songsOf(null, al.albumId), 0); push(Screen.Player) },
                                     onOpen = { al -> push(Screen.Songs(scr.artist, al.albumId, al.name)) },
                                 )
                                 Screen.Formats -> FormatsScreen(lib) { name, list -> push(Screen.SongList(list.map { it.id }, "$name (${list.size})")) }
@@ -1479,12 +1477,6 @@ private fun PermissionScreen(onGrant: () -> Unit, onSettings: () -> Unit) {
 
 @Composable
 private fun Header(title: String) {
-    if (Theme.aquaOn) {
-        Box(Modifier.fillMaxWidth().height(76.dp).padding(start = 24.dp, end = 64.dp), contentAlignment = Alignment.CenterStart) {
-            Text(title, color = Theme.ink, fontSize = 30.sp, fontWeight = FontWeight.Light, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        return
-    }
     Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
         Text(title, color = Theme.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium)
     }
@@ -2199,7 +2191,6 @@ private fun VitaRow(
             appear.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
         }
     }
-    val aqua = Theme.aquaOn
     Column(
         Modifier.graphicsLayer {
             alpha = appear.value
@@ -2207,9 +2198,7 @@ private fun VitaRow(
         }
     ) {
         Row(
-            (if (aqua) Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).height(68.dp)
-                .aquaGlass(20.dp, maxOf(pressAlpha, if (highlighted) 1f else 0f))
-             else Modifier
+            Modifier
                 .fillMaxWidth()
                 .height(72.dp)
                 .drawBehind {
@@ -2220,21 +2209,21 @@ private fun VitaRow(
                             alpha = a,
                         )
                     }
-                })
+                }
                 .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongClick, onClick = onClick)
-                .padding(horizontal = if (aqua) 12.dp else 16.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(if (aqua) minOf(leadingSize, 52.dp) else leadingSize), contentAlignment = Alignment.Center) { leading() }
+            Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, color = Theme.ink, fontSize = if (aqua) 17.sp else 18.sp, fontWeight = if (aqua) FontWeight.Normal else FontWeight.Medium, letterSpacing = if (aqua) 0.2.sp else 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = Theme.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle != null) {
-                    Text(subtitle, color = Theme.ink.copy(alpha = if (aqua) 0.7f else 0.85f), fontSize = if (aqua) 12.5.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, color = Theme.ink.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        if (!aqua) HorizontalDivider(color = Theme.wash(0.15f))
+        HorizontalDivider(color = Theme.wash(0.15f))
     }
 }
 
@@ -2276,7 +2265,7 @@ private fun MenuScreen(onSearch: () -> Unit, onSongs: () -> Unit, onArtists: () 
             Header(ver)
             if (UsbDac.connected) {
                 Row(
-                    (if (Theme.aquaOn) Modifier.align(Alignment.CenterEnd).padding(end = 60.dp) else Modifier.align(Alignment.CenterStart).padding(start = 14.dp)),
+                    Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -2308,15 +2297,6 @@ private fun MenuScreen(onSearch: () -> Unit, onSongs: () -> Unit, onArtists: () 
 
 @Composable
 private fun MenuIcon(icon: ImageVector) {
-    if (Theme.aquaOn) {
-        Box(
-            Modifier.size(46.dp).clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))))
-                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f))), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
-        return
-    }
     Icon(icon, null, tint = Color.White, modifier = Modifier.size(32.dp))
 }
 
@@ -2339,11 +2319,10 @@ private fun ArtistsScreen(lib: Library, onLong: (ArtistItem) -> Unit, onOpen: (A
 }
 
 @Composable
-private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onPlay: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
+private fun AlbumsScreen(lib: Library, screen: Screen.Albums, onLong: (AlbumItem) -> Unit, onOpen: (AlbumItem) -> Unit) {
     val albums = remember(lib, screen) {
         if (screen.artist == null) lib.albums else lib.albumsOf(screen.artist, screen.byTrack)
     }
-    if (UiSettings.designCd) { CdChangerScreen(albums, onOpen, onLong, onPlay); return }
     Column(Modifier.fillMaxSize()) {
         Header(screen.title)
         VitaList(heads = remember(albums) { albums.map { Gojuon.head(it.sortKey) } }) {
@@ -3672,8 +3651,6 @@ private fun SettingsScreen(pc: PlayerController, section: String?, onOpen: (Stri
 
                 }
                 "player" -> {
-            SectionTitle("デザイン")
-            SettingSwitch("水のデザイン (オフで従来のVita風)", UiSettings.aqua) { UiSettings.aqua = it; UiSettings.save() }
             SectionTitle("再生画面")
             SettingSwitch("画面をつけたままにする", UiSettings.keepOn) { UiSettings.keepOn = it; UiSettings.save() }
             SettingSwitch("ジャケットの反射", UiSettings.reflect) { UiSettings.reflect = it; UiSettings.save() }
